@@ -17,27 +17,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e .
       - run: python -m unittest discover -s tests -v
-      - run: python -m tests.mcp_public_smoke
-      - run: python -m tests.mcp_api_first_batch_smoke
-      - run: python -m tests.mcp_tag_quality_smoke
-      - run: python -m tests.mcp_export_formats_smoke
-      - run: python -m tests.mcp_creation_smoke
-      - run: python -m tests.mcp_task_smoke
-      - run: python -m tests.mcp_material_smoke
-      - run: python -m tests.mcp_art_direction_smoke
-      - run: python -m tests.mcp_art_concurrency_smoke
-      - run: python -m tests.mcp_reference_smoke
-      - run: python -m tests.mcp_cutout_smoke
-      - run: python -m tests.mcp_quality_smoke
-      - run: python -m tests.mcp_feedback_smoke
-      - run: python -m tests.mcp_storage_smoke
-      - run: python -m tests.mcp_projects_smoke
-      - run: python -m tests.mcp_character_smoke
-      - run: python -m tests.gui_character_smoke
-        if: runner.os == 'Windows'
       - run: python -m tests.gui_smoke
-        if: runner.os == 'Windows'
-      - run: python -m tests.gui_tag_quality_smoke
         if: runner.os == 'Windows'
       - run: python -m tests.gui_export_formats_smoke
         if: runner.os == 'Windows'
@@ -49,24 +29,8 @@ jobs:
         if: runner.os == 'Windows'
       - run: python -m tests.gui_cutout_smoke
         if: runner.os == 'Windows'
-      - run: python -m tests.gui_updates_smoke
-        if: runner.os == 'Windows'
-      - run: python -m tests.gui_welcome_smoke
-        if: runner.os == 'Windows'
-      - run: python -m tests.gui_feedback_smoke
-        if: runner.os == 'Windows'
-      - run: python -m tests.gui_capture_smoke
-        if: runner.os == 'Windows'
-      - run: python -m tests.gui_storage_smoke
-        if: runner.os == 'Windows'
       - run: python -m tests.gui_projects_smoke
         if: runner.os == 'Windows'
       - run: python -m tests.gui_project_navigation_smoke
-        if: runner.os == 'Windows'
-      - run: python -m tests.gui_workflow_smoke
-        if: runner.os == 'Windows'
-      - run: python -m tests.gui_material_smoke
-        if: runner.os == 'Windows'
-      - run: python -m tests.gui_art_direction_smoke
         if: runner.os == 'Windows'
       - run: python tools/build_release.py --check

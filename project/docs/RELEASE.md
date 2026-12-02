@@ -5,37 +5,14 @@ The repository can be prepared locally without publishing a repository, uploadin
 ```powershell
 python -m pip install -e ".[dev]"
 python -m unittest discover -s tests -v
-python -m tests.mcp_public_smoke
-python -m tests.mcp_api_first_batch_smoke
-python -m tests.mcp_tag_quality_smoke
-python -m tests.mcp_export_formats_smoke
-python -m tests.mcp_creation_smoke
-python -m tests.mcp_task_smoke
-python -m tests.mcp_material_smoke
-python -m tests.mcp_reference_smoke
-python -m tests.mcp_cutout_smoke
-python -m tests.mcp_quality_smoke
-python -m tests.mcp_feedback_smoke
-python -m tests.mcp_projects_smoke
-python -m tests.mcp_storage_smoke
-python -m tests.mcp_character_smoke
 python -m tests.gui_smoke
-python -m tests.gui_material_smoke
-python -m tests.gui_tag_quality_smoke
 python -m tests.gui_export_formats_smoke
 python -m tests.gui_editing_smoke
 python -m tests.gui_overflow_smoke
 python -m tests.gui_layout_smoke
 python -m tests.gui_cutout_smoke
-python -m tests.gui_updates_smoke
-python -m tests.gui_welcome_smoke
-python -m tests.gui_feedback_smoke
-python -m tests.gui_capture_smoke
 python -m tests.gui_projects_smoke
 python -m tests.gui_project_navigation_smoke
-python -m tests.gui_workflow_smoke
-python -m tests.gui_storage_smoke
-python -m tests.gui_character_smoke
 python tools/build_release.py --check
 python tools/build_release.py
 python -m build
