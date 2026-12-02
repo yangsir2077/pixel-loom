@@ -22,6 +22,7 @@ def options(argv=None, mcp=False):
     parser.add_argument("--no-browser", action="store_true", help="Start Web Studio without opening a browser window")
     parser.add_argument("--doctor", action="store_true", help="Print runtime/dependency diagnostics without opening a window")
     parser.add_argument("--launch-backend", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--pick-dialog", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.data_dir:
         os.environ["PIXEL_LOOM_HOME"] = str(args.data_dir.expanduser().resolve())
@@ -37,6 +38,9 @@ def main(argv=None):
     if args.launch_backend:
         from .detached_launcher import main as launch
         return launch()
+    if args.pick_dialog:
+        from .web_studio import run_native_picker_inline
+        return run_native_picker_inline(args.pick_dialog)
     if args.doctor:
         import importlib.metadata
         import json

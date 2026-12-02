@@ -32,6 +32,51 @@ from .service import DocumentService, JSON_TYPE, png_bytes
 from .updates import check_update_status, load_update_prefs, save_update_prefs
 from .workflows import symmetric_ops
 
+def _exec_tk_picker_dialog(cfg: dict) -> str:
+    """Open native OS file/directory picker dialog and return chosen path (or empty string)."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.attributes("-topmost", True)
+    except Exception:
+        pass
+    try:
+        kind = cfg.get("kind")
+        if kind == "directory":
+            out = filedialog.askdirectory(title=cfg.get("title") or "选择文件夹", initialdir=cfg.get("initialdir") or None)
+        elif kind == "open_project":
+            out = filedialog.askopenfilename(
+                title=cfg.get("title") or "打开 Pixel Loom 工程",
+                initialdir=cfg.get("initialdir") or None,
+                filetypes=cfg.get("filetypes") or [("Pixel Loom 工程", "*.pixloom"), ("所有文件", "*.*")],
+            )
+        else:
+            out = filedialog.asksaveasfilename(
+                title=cfg.get("title") or "选择保存位置",
+                initialdir=cfg.get("initialdir") or None,
+                initialfile=cfg.get("initialfile") or "",
+                defaultextension=cfg.get("defaultextension") or "",
+                filetypes=cfg.get("filetypes") or [("所有文件", "*.*")],
+            )
+    finally:
+        root.destroy()
+    return out or ""
+
+
+def run_native_picker_inline(spec_json: str) -> None:
+    """Entrypoint helper for frozen builds (`--pick-dialog`) where `-c` is unavailable."""
+    cfg = json.loads(spec_json)
+    chosen = _exec_tk_picker_dialog(cfg)
+    out_file = cfg.get("output_file")
+    if out_file:
+        Path(out_file).write_text(chosen, encoding="utf-8")
+    elif sys.stdout is not None and hasattr(sys.stdout, "buffer"):
+        sys.stdout.buffer.write(chosen.encode("utf-8"))
+
+
 _TK_PICKER_SCRIPT = """
 import json, sys, tkinter as tk
 from tkinter import filedialog
@@ -76,6 +121,25 @@ def pick_native_path(kind: str, *, title: str = "", initialdir: str = "", initia
     }
     creation = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    if getattr(sys, "frozen", False):
+        fd, tmp_name = tempfile.mkstemp(prefix="pixloom-pick-", suffix=".txt")
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            spec["output_file"] = str(tmp_path)
+            res = subprocess.run(
+                [sys.executable, "--pick-dialog", json.dumps(spec, ensure_ascii=False)],
+                capture_output=True,
+                timeout=180,
+                creationflags=creation,
+                env=env,
+            )
+            if res.returncode != 0 or not tmp_path.is_file():
+                return None
+            chosen = tmp_path.read_text(encoding="utf-8").strip()
+            return chosen or None
+        finally:
+            tmp_path.unlink(missing_ok=True)
     res = subprocess.run(
         [sys.executable, "-c", _TK_PICKER_SCRIPT, json.dumps(spec, ensure_ascii=False)],
         capture_output=True,

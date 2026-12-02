@@ -380,6 +380,16 @@ class WebStudioTests(unittest.TestCase):
             finally:
                 srv.close()
 
+    def test_windows_spec_bundles_studio_ui_and_pick_dialog_option(self):
+        from pixel_workbench.entrypoints import options
+
+        spec_path = Path(__file__).resolve().parents[1] / "tools" / "windows.spec"
+        spec_text = spec_path.read_text(encoding="utf-8")
+        self.assertIn("studio_ui", spec_text)
+        self.assertIn("resources", spec_text)
+        parsed = options(["--pick-dialog", "{}"])
+        self.assertEqual(parsed.pick_dialog, "{}")
+
 
 if __name__ == "__main__":
     unittest.main()
