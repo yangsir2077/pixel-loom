@@ -466,6 +466,42 @@ button:disabled {
   color: var(--amber);
 }
 
+.update-pill {
+  background: rgba(240, 180, 41, 0.14);
+  border-color: rgba(240, 180, 41, 0.45);
+  color: #ffd369;
+  font-size: 11.5px;
+}
+.update-pill:hover:not(:disabled) {
+  background: rgba(240, 180, 41, 0.24);
+  border-color: rgba(240, 180, 41, 0.7);
+}
+.update-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
+.updates-banner {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+  border: 1px solid var(--hairline);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.updates-banner.has-new {
+  background: rgba(240, 180, 41, 0.12);
+  border-color: rgba(240, 180, 41, 0.4);
+  color: #ffd369;
+}
+.updates-banner.up-to-date {
+  background: var(--green-soft);
+  border-color: rgba(56, 201, 128, 0.35);
+  color: #93ecc0;
+}
+
 /* Main Workspace Grid & Dock Slots */
 .studio-shell {
   --left-dock-w: 204px;

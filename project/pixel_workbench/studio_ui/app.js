@@ -1179,6 +1179,7 @@
     { name: "文件 · 新建画布", key: "Ctrl+N", run: () => openModal("modal-new") },
     { name: "文件 · 图片转像素画 (Pixelize)", key: "", run: () => openModal("modal-pixelize") },
     { name: "文件 · 导出 PNG / 精灵表 / WebP / APNG", key: "", run: () => $("btn-export").click() },
+    { name: "帮助 · 检查新版本更新", key: "", run: openUpdatesModal },
   ];
 
   function openCmdPalette() {
@@ -1272,6 +1273,7 @@
         if (name && name.trim()) postAction("/api/save", { path: name.trim(), overwrite: true }, "已另存");
       }
       if (act === "open-pixelize") openModal("modal-pixelize");
+      if (act === "check-updates") openUpdatesModal();
       if (act === "reset-layout") resetLayout();
       if (act === "shutdown-server") {
         await postAction("/api/shutdown", {}, "后台工作室服务正在关闭");
@@ -1455,7 +1457,7 @@
     }
 
     if (e.key === "Escape") {
-      ["modal-audit", "modal-export", "modal-new", "modal-pixelize", "modal-cmd"].forEach(closeModal);
+      ["modal-audit", "modal-export", "modal-new", "modal-pixelize", "modal-updates", "modal-cmd"].forEach(closeModal);
       $("project-popover").classList.add("hidden");
       return;
     }
@@ -1885,6 +1887,92 @@
     }
   }
 
+  // ---------- Release Updates Check ----------
+  let lastUpdateStatus = null;
+
+  function renderUpdateState(data) {
+    lastUpdateStatus = data;
+    const badge = $("btn-update-badge");
+    if (data?.has_update && data.latest) {
+      $("update-badge-text").textContent = `新版 v${data.latest.number}`;
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+
+    $("updates-current-label").textContent = `当前版本：v${data?.current_version || state.doc?.app_version || "0.8.0"}`;
+    $("updates-auto-check").checked = Boolean(data?.auto_check ?? true);
+    const banner = $("updates-status-banner");
+    banner.className = "updates-banner";
+
+    if (data?.error) {
+      banner.textContent = data.error;
+      $("updates-notes").textContent = `发版页面：${data.releases_url || ""}`;
+      $("btn-updates-skip").classList.add("hidden");
+    } else if (data?.is_newer && data.latest) {
+      banner.classList.add("has-new");
+      banner.textContent = `发现新版本：v${data.latest.number}（${data.latest.name || data.latest.tag}）`;
+      $("updates-notes").textContent = data.latest.notes || "请前往 GitHub Releases 查看完整更新日志。";
+      const targetHref = data.latest.download_url || data.latest.page_url || data.releases_url;
+      $("btn-updates-link").href = targetHref;
+      $("btn-updates-link").textContent = data.latest.download_url ? "下载 Windows 整合包" : "打开发布页";
+      $("btn-updates-skip").classList.toggle("hidden", data.latest.number === data.skipped_version);
+    } else if (data?.latest) {
+      banner.classList.add("up-to-date");
+      banner.textContent = `当前已是最新版本（线上最新：v${data.latest.number}）`;
+      $("updates-notes").textContent = data.latest.notes || "当前版本已同步最新公开版本。";
+      $("btn-updates-link").href = data.latest.page_url || data.releases_url;
+      $("btn-updates-link").textContent = "打开发布页";
+      $("btn-updates-skip").classList.add("hidden");
+    } else {
+      banner.textContent = "暂未检测到公开版本记录。";
+      $("updates-notes").textContent = `发布页：${data?.releases_url || ""}`;
+      $("btn-updates-skip").classList.add("hidden");
+    }
+  }
+
+  async function checkUpdates(force = false) {
+    try {
+      const data = await api("GET", `/api/updates?force=${force ? 1 : 0}`);
+      renderUpdateState(data);
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function openUpdatesModal() {
+    openModal("modal-updates");
+    $("updates-status-banner").className = "updates-banner";
+    $("updates-status-banner").textContent = "正在检查 GitHub Releases 最新版本…";
+    const data = await checkUpdates(true);
+    if (!data) {
+      $("updates-status-banner").textContent = "暂时无法获取更新信息，可点击右下角直接打开 GitHub 发布页。";
+    }
+  }
+
+  $("btn-update-badge").onclick = openUpdatesModal;
+  $("btn-updates-refresh").onclick = () => openUpdatesModal();
+  $("updates-auto-check").onchange = async (e) => {
+    try {
+      const data = await api("POST", "/api/updates/prefs", { auto_check: e.target.checked });
+      renderUpdateState(data);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+  $("btn-updates-skip").onclick = async () => {
+    const num = lastUpdateStatus?.latest?.number;
+    if (!num) return;
+    try {
+      const data = await api("POST", "/api/updates/prefs", { skipped_version: num });
+      renderUpdateState(data);
+      showToast(`已忽略 v${num} 的顶栏提示`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+
   // ---------- Bootstrap ----------
   async function boot() {
     try {
@@ -1908,7 +1996,11 @@
       else if (modalParam === "export") $("btn-export").click();
       else if (modalParam === "new") openModal("modal-new");
       else if (modalParam === "pixelize") openModal("modal-pixelize");
+      else if (modalParam === "updates") openUpdatesModal();
       state.pollTimer = setTimeout(pollLoop, 500);
+      if (!qs.get("demo") && !modalParam) {
+        setTimeout(() => checkUpdates(false), 1800);
+      }
     } catch (err) {
       showToast(`无法连接工作室服务：${err.message}`, true);
     }

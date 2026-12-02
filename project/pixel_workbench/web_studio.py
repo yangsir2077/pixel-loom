@@ -28,6 +28,7 @@ from .model import Document, PixelError, atomic_json, integer
 from .paths import RUNTIME, WORKSPACE, prepare
 from .pixel_art import audit_pixel_art, list_palettes
 from .service import DocumentService, JSON_TYPE, png_bytes
+from .updates import check_update_status, load_update_prefs, save_update_prefs
 from .workflows import symmetric_ops
 
 STUDIO_UI_DIR = Path(__file__).resolve().parent / "studio_ui"
@@ -274,6 +275,10 @@ class StudioServer:
 
             def _handle_api_get(self, path: str, query: dict):
                 qval = lambda k, d=None: query.get(k, [d])[0]
+                if path == "/api/updates":
+                    data = check_update_status(owner.runtime, force=(qval("force", "0") == "1"))
+                    self._send(200, data)
+                    return
                 with owner.lock:
                     if path == "/api/state":
                         if qval("if_revision") is not None and qval("document_id") == owner.service.doc.id:
@@ -475,6 +480,17 @@ class StudioServer:
                         if payload.get("apply", True):
                             result.update(owner.enriched_state())
                         self._send(200, result)
+                        return
+
+                    if path == "/api/updates/prefs":
+                        prefs = load_update_prefs(owner.runtime)
+                        if "auto_check" in payload:
+                            prefs["auto_check"] = bool(payload["auto_check"])
+                        if "skipped_version" in payload:
+                            sv = payload["skipped_version"]
+                            prefs["skipped_version"] = str(sv)[:64] if isinstance(sv, str) and sv else None
+                        save_update_prefs(owner.runtime, prefs)
+                        self._send(200, check_update_status(owner.runtime, force=False))
                         return
 
                     if path == "/api/shutdown":

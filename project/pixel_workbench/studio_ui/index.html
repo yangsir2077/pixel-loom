@@ -49,6 +49,7 @@
             </div>
             <div class="popover-divider"></div>
             <div class="popover-section">
+              <button class="menu-item" data-action="check-updates"><span>检查新版本…</span></button>
               <button class="menu-item" data-action="reset-layout"><span>重置工作区面板布局</span></button>
               <button class="menu-item danger" data-action="shutdown-server"><span>关闭后台工作室服务</span></button>
             </div>
@@ -101,6 +102,11 @@
       </div>
 
       <div class="topbar-right">
+        <button id="btn-update-badge" class="pill-btn update-pill hidden" title="发现 GitHub 新版本，点击查看更新说明">
+          <span class="update-dot"></span>
+          <span id="update-badge-text">发现新版</span>
+        </button>
+
         <div id="mcp-pill" class="mcp-pill" title="已开启 MCP 实时桥接，AI 修改会自动同步至此画布">
           <span class="mcp-dot"></span>
           <span id="mcp-text">MCP · r0</span>
@@ -560,6 +566,32 @@
         <button class="pill-btn" data-close-modal="modal-pixelize">取消</button>
         <div class="spacer"></div>
         <button id="btn-pix-apply" class="primary-btn" disabled>转换并打开为新画布</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Updates Modal -->
+  <div id="modal-updates" class="modal-backdrop hidden">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3>检查新版本 · Release Updates</h3>
+          <span id="updates-current-label" class="modal-sub">当前版本：v0.8.0</span>
+        </div>
+        <button class="icon-btn sm" data-close-modal="modal-updates">✕</button>
+      </div>
+      <div id="updates-status-banner" class="updates-banner">正在查询 GitHub Releases…</div>
+      <div id="updates-notes" class="audit-notes">暂无更新说明</div>
+      <label class="checkbox-row">
+        <input id="updates-auto-check" type="checkbox" checked />
+        <span>启动时后台自动检查更新（每 24 小时最多查询一次公开版本列表，不上传任何作品）</span>
+      </label>
+      <div class="modal-footer">
+        <button id="btn-updates-skip" class="pill-btn hidden">忽略此版本</button>
+        <button id="btn-updates-refresh" class="pill-btn">重新检查</button>
+        <div class="spacer"></div>
+        <a id="btn-updates-link" class="primary-btn" href="https://github.com/yangsir2077/pixel-loom/releases" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">打开发布页</a>
+        <button class="pill-btn" data-close-modal="modal-updates">关闭</button>
       </div>
     </div>
   </div>

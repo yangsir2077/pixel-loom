@@ -9,8 +9,9 @@ from PIL import Image, ImageDraw, ImageTk
 
 from . import __version__
 from .model import Document, PixelError
-from .paths import WORKSPACE
+from .paths import RUNTIME, WORKSPACE
 from .pixel_art import PALETTES, audit_pixel_art
+from .updates import check_update_status
 from .workflows import animation_plan
 from .sheet_export import FORMAT_LABELS, check_sidecars, export_paths
 from .messages import user_error
@@ -355,7 +356,8 @@ class DesktopUI:
         more_menu = tk.Menu(more, tearoff=False, bg=FIELD, fg=FG, activebackground=ACTIVE_BG, activeforeground=ACCENT, bd=0)
         for text, callback in [("像素质量体检", self.audit_dialog), ("动画总览", self.overview_dialog),
                                ("MCP 首次接入配置", self.connection_dialog), ("协作记录", self.activity_dialog),
-                               ("搜索全部命令  Ctrl+K", self.command_palette), ("使用指南与恢复", self.help_dialog)]:
+                               ("搜索全部命令  Ctrl+K", self.command_palette), ("检查新版本", self.check_updates_dialog),
+                               ("使用指南与恢复", self.help_dialog)]:
             more_menu.add_command(label=text, command=callback)
         more.config(menu=more_menu)
         more.pack(side="right", padx=4)
@@ -1443,6 +1445,57 @@ class DesktopUI:
         mode = self.blend_mode_var.get()
         if mode != self.doc.layer().blend_mode:
             self.apply([{"op": "layer_set", "blend_mode": mode}], f"混合模式 · {mode}")
+
+    def check_updates_dialog(self):
+        import threading
+        import webbrowser
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("检查新版本 · Pixel Loom")
+        place_dialog(dialog, self.root, 500, 320)
+        dialog.configure(bg=PANEL)
+        dialog.transient(self.root)
+        body = tk.Frame(dialog, bg=PANEL, padx=20, pady=18)
+        body.pack(fill="both", expand=True)
+        self.label(body, f"当前版本：v{__version__}", FG, ("Microsoft YaHei UI", 12, "bold")).pack(anchor="w")
+        status_lbl = self.label(body, "正在检查 GitHub Releases 最新版本…", MUTED, SMALL)
+        status_lbl.pack(anchor="w", pady=(8, 10))
+        notes = tk.Text(body, bg="#0c111b", fg=FG, height=8, relief="flat", padx=10, pady=8,
+                        highlightthickness=1, highlightbackground=EDGE, wrap="word", font=SMALL)
+        notes.pack(fill="both", expand=True)
+        actions = tk.Frame(body, bg=PANEL)
+        actions.pack(fill="x", pady=(12, 0))
+        open_btn = self.button(actions, "前往发布页", lambda: webbrowser.open("https://github.com/yangsir2077/pixel-loom/releases"), True)
+        open_btn.pack(side="left")
+        self.button(actions, "关闭", dialog.destroy).pack(side="right")
+
+        def worker():
+            res = check_update_status(RUNTIME, force=True)
+            def apply_ui():
+                if not dialog.winfo_exists():
+                    return
+                if res.get("error"):
+                    status_lbl.config(text=res["error"], fg=AMBER)
+                elif res.get("is_newer") and res.get("latest"):
+                    lat = res["latest"]
+                    status_lbl.config(text=f"发现新版本：v{lat['number']}（{lat['name']}）", fg=GREEN)
+                    notes.config(state="normal")
+                    notes.delete("1.0", "end")
+                    notes.insert("end", lat.get("notes") or "")
+                    notes.config(state="disabled")
+                    target_url = lat.get("download_url") or lat.get("page_url") or res["releases_url"]
+                    open_btn.config(command=lambda u=target_url: webbrowser.open(u))
+                elif res.get("latest"):
+                    status_lbl.config(text=f"当前已是最新版本（线上最新：v{res['latest']['number']}）", fg=GREEN)
+                else:
+                    status_lbl.config(text="暂未获取到发布版本记录", fg=MUTED)
+            try:
+                dialog.after(0, apply_ui)
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+        return dialog
 
 
 class AutomationDialog:

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -14,6 +15,7 @@ from PIL import Image
 
 from pixel_workbench.cli import Client
 from pixel_workbench.model import Document
+from pixel_workbench.updates import Release, Version
 from pixel_workbench.web_studio import StudioServer
 
 
@@ -201,6 +203,44 @@ class WebStudioTests(unittest.TestCase):
                 studio_state = json.loads(raw)
                 self.assertEqual(studio_state["revision"], reply["revision"])
                 self.assertTrue(studio_state["cel_matrix"][studio_state["active_layer"]][0])
+            finally:
+                srv.close()
+
+    def test_updates_api_and_skip_prefs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            srv = StudioServer(
+                doc=Document(16, 16, "UpdateCheck"),
+                workspace=root / "work",
+                runtime=root / "run",
+                enable_bridge=False,
+            )
+            hdr = {"X-Studio-Token": srv.studio_token}
+            fake_rel = Release("v9.9.0", Version.parse("v9.9.0"), "Pixel Loom 9.9.0", "New features", False)
+            try:
+                with patch("pixel_workbench.updates.fetch_latest", return_value=fake_rel):
+                    s1, _, raw1 = _http_call(f"{srv.url}/api/updates?force=1", headers=hdr)
+                self.assertEqual(s1, 200)
+                d1 = json.loads(raw1)
+                self.assertTrue(d1["has_update"])
+                self.assertTrue(d1["is_newer"])
+                self.assertEqual(d1["latest"]["number"], "9.9.0")
+
+                s2, _, raw2 = _http_call(
+                    f"{srv.url}/api/updates/prefs",
+                    method="POST",
+                    headers=hdr,
+                    payload={"skipped_version": "9.9.0", "auto_check": False},
+                )
+                self.assertEqual(s2, 200)
+                d2 = json.loads(raw2)
+                self.assertFalse(d2["has_update"])
+                self.assertEqual(d2["skipped_version"], "9.9.0")
+                self.assertFalse(d2["auto_check"])
+
+                s3, _, raw3 = _http_call(f"{srv.url}/api/updates?force=0", headers=hdr)
+                self.assertEqual(s3, 200)
+                self.assertFalse(json.loads(raw3)["has_update"])
             finally:
                 srv.close()
 
