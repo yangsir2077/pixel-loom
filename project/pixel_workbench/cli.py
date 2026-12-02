@@ -325,6 +325,12 @@ def main(argv=None):
     commands.add_parser("redo", help="[--live] Redo in running editor")
 
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
     try:
         if args.command == "palettes":
             if args.ramp:

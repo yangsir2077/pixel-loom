@@ -20,6 +20,7 @@ class StandaloneCliTests(unittest.TestCase):
             [sys.executable, "-m", "pixel_workbench.cli", *map(str, args)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=f"CLI failed: {proc.stderr}\n{proc.stdout}")
