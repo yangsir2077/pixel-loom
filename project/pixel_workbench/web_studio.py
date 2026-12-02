@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -59,7 +60,7 @@ else:
         filetypes=cfg.get("filetypes") or [("所有文件", "*.*")],
     )
 root.destroy()
-print(out or "")
+sys.stdout.buffer.write((out or "").encode("utf-8"))
 """.strip()
 
 
@@ -74,6 +75,7 @@ def pick_native_path(kind: str, *, title: str = "", initialdir: str = "", initia
         "filetypes": filetypes,
     }
     creation = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     res = subprocess.run(
         [sys.executable, "-c", _TK_PICKER_SCRIPT, json.dumps(spec, ensure_ascii=False)],
         capture_output=True,
@@ -81,6 +83,7 @@ def pick_native_path(kind: str, *, title: str = "", initialdir: str = "", initia
         encoding="utf-8",
         timeout=180,
         creationflags=creation,
+        env=env,
     )
     if res.returncode != 0:
         return None
@@ -106,6 +109,23 @@ def reveal_in_explorer(target: Path) -> bool:
 
 STUDIO_UI_DIR = Path(__file__).resolve().parent / "studio_ui"
 MAX_BODY_BYTES = 24_000_000
+_BUILD_HASH_FILES = ("web_studio.py", "paths.py", "updates.py", "service.py", "model.py")
+
+
+def studio_build_id() -> str:
+    """Deterministic build fingerprint of core Studio backend modules on disk."""
+    base = Path(__file__).resolve().parent
+    h = hashlib.sha256()
+    h.update(__version__.encode("utf-8"))
+    for rel in _BUILD_HASH_FILES:
+        p = base / rel
+        if p.is_file():
+            h.update(rel.encode("utf-8"))
+            h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+STUDIO_BUILD_ID = studio_build_id()
 
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -310,7 +330,7 @@ class StudioServer:
                     return
 
                 if parsed.path == "/health" or parsed.path == "/api/health":
-                    self._send(200, {"ok": True, "app": "Pixel Loom Studio", "version": __version__})
+                    self._send(200, {"ok": True, "app": "Pixel Loom Studio", "version": __version__, "build_id": STUDIO_BUILD_ID})
                     return
 
                 if parsed.path in ("/", "/index.html"):
@@ -686,7 +706,7 @@ class StudioServer:
         self.url = f"http://127.0.0.1:{self.port}"
         atomic_json(
             self.studio_path,
-            {"url": self.url, "token": self.studio_token, "version": __version__, "pid": os.getpid()},
+            {"url": self.url, "token": self.studio_token, "version": __version__, "build_id": STUDIO_BUILD_ID, "pid": os.getpid()},
         )
 
         self._http_thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="pixel-loom-studio-http")

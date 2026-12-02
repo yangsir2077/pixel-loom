@@ -16,7 +16,7 @@ from PIL import Image
 from pixel_workbench.cli import Client
 from pixel_workbench.model import Document
 from pixel_workbench.updates import Release, Version
-from pixel_workbench.web_studio import StudioServer
+from pixel_workbench.web_studio import STUDIO_BUILD_ID, StudioServer, studio_build_id
 
 
 def _http_call(url: str, *, method: str = "GET", headers: dict | None = None, payload: dict | None = None):
@@ -325,6 +325,28 @@ class WebStudioTests(unittest.TestCase):
                 self.assertEqual(s_res, 200)
                 self.assertFalse(json.loads(raw_res)["is_custom_workspace"])
                 self.assertFalse((root / "run" / "workspace-config.json").exists())
+            finally:
+                srv.close()
+
+    def test_health_reports_studio_build_id(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            srv = StudioServer(
+                doc=Document(16, 16, "BuildIdCheck"),
+                workspace=root / "work",
+                runtime=root / "run",
+                enable_bridge=False,
+            )
+            try:
+                expected = studio_build_id()
+                self.assertEqual(len(expected), 16)
+                self.assertEqual(STUDIO_BUILD_ID, expected)
+                status, _, raw = _http_call(f"{srv.url}/health")
+                self.assertEqual(status, 200)
+                data = json.loads(raw)
+                self.assertEqual(data.get("build_id"), expected)
+                studio_meta = json.loads((root / "run" / "studio.json").read_text(encoding="utf-8"))
+                self.assertEqual(studio_meta.get("build_id"), expected)
             finally:
                 srv.close()
 

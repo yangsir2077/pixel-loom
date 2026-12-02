@@ -70,6 +70,9 @@
     const res = await fetch(path, opts);
     const data = await res.json();
     if (!res.ok || data.ok === false) {
+      if (typeof data.error === "string" && data.error.startsWith("Unknown API endpoint:")) {
+        throw new Error("后台运行的是旧版 Studio 服务，请关闭窗口后重新打开「打开像素织机.cmd」以加载新接口。");
+      }
       throw new Error(data.error || `HTTP ${res.status}`);
     }
     return data;
