@@ -2,6 +2,7 @@
   "use strict";
 
   const TOKEN = document.querySelector('meta[name="studio-token"]')?.content || "";
+  const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || "";
   const qs = new URLSearchParams(window.location.search);
 
   const $ = (id) => document.getElementById(id);
@@ -67,7 +68,12 @@
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
     }
-    const res = await fetch(path, opts);
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch (err) {
+      throw new Error("无法连接到本地 Studio 后台（可能窗口已断开或上传体积过大）。请检查右上角状态灯，或关闭旧窗口后重新打开「打开像素织机.cmd」。");
+    }
     const data = await res.json();
     if (!res.ok || data.ok === false) {
       if (typeof data.error === "string" && data.error.startsWith("Unknown API endpoint:")) {
@@ -855,6 +861,8 @@
     state.view.playing = false;
     if (resetToZero && state.doc && state.doc.active_frame !== 0) {
       state.view.playFrame = 0;
+      runOps([{ op: "select", frame: 0 }], "回到第 1 帧");
+      return;
     }
     renderStage();
     renderNavigator();
@@ -1204,7 +1212,7 @@
       showToast(err.message, true);
     } finally {
       btn.disabled = false;
-      btn.textContent = "保存到工作区并下载";
+      btn.textContent = "导出并保存到目录";
     }
   };
 
@@ -1216,7 +1224,13 @@
     }
   }
 
+  function confirmDiscardUnsaved(actionLabel) {
+    if (!state.doc?.unsaved_changes) return true;
+    return window.confirm(`当前作品「${state.doc.name || "未命名"}」有未保存修改，确定放弃并${actionLabel}吗？（系统恢复目录仍会自动保留备份）`);
+  }
+
   async function openLocalProject() {
+    if (!confirmDiscardUnsaved("打开其他工程")) return;
     try {
       const picked = await api("POST", "/api/dialog/pick", { kind: "open_project" });
       if (!picked.cancelled && picked.path) {
@@ -1299,6 +1313,7 @@
     };
   });
   $("btn-new-create").onclick = async () => {
+    if (!confirmDiscardUnsaved("创建新画布")) return;
     const res = await postAction("/api/new", {
       name: $("new-name").value.trim() || "Untitled",
       width: parseInt($("new-width").value, 10) || 48,
@@ -1316,20 +1331,58 @@
   $("pixelize-file").onclick = (e) => {
     e.target.value = "";
   };
-  $("pixelize-file").onchange = (e) => {
+  $("pixelize-file").onchange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      state.pixelizeDataUrl = reader.result;
+    state.pixelizeDataUrl = null;
+    $("btn-pix-apply").disabled = true;
+    $("pixelize-file-label").textContent = `正在准备图片：${file.name}…`;
+
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("读取图片失败"));
+        reader.readAsDataURL(file);
+      });
+
+      const prepared = await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          if (w > 1024 || h > 1024 || file.size > 4_000_000) {
+            const scale = Math.min(1, 1024 / Math.max(w, h));
+            const tw = Math.max(1, Math.round(w * scale));
+            const th = Math.max(1, Math.round(h * scale));
+            const cv = document.createElement("canvas");
+            cv.width = tw;
+            cv.height = th;
+            const ctx = cv.getContext("2d");
+            ctx.drawImage(img, 0, 0, tw, th);
+            resolve({ dataUrl: cv.toDataURL("image/png"), info: `${w}×${h}` });
+          } else {
+            resolve({ dataUrl, info: `${w}×${h}` });
+          }
+        };
+        img.onerror = () => resolve({ dataUrl, info: "" });
+        img.src = dataUrl;
+      });
+
+      state.pixelizeDataUrl = prepared.dataUrl;
       state.pixelizeFilename = file.name;
-      $("pixelize-file-label").textContent = `已载入：${file.name}`;
+      $("pixelize-file-label").textContent = prepared.info
+        ? `已载入：${file.name} (${prepared.info})`
+        : `已载入：${file.name}`;
       $("btn-pix-apply").disabled = false;
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      $("pixelize-file-label").textContent = `载入失败：${err.message}`;
+      showToast(err.message, true);
+    }
   };
   $("btn-pix-apply").onclick = async () => {
     if (!state.pixelizeDataUrl) return;
+    if (!confirmDiscardUnsaved("导入像素化新画布")) return;
     const btn = $("btn-pix-apply");
     btn.disabled = true;
     btn.textContent = "转换中…";
@@ -1598,17 +1651,39 @@
     try {
       const rampData = await api("GET", `/api/palettes?ramp_color=${encodeURIComponent(base)}&steps=4`);
       const source = rampData.ramp || [base];
-      await runOps([{ op: "ramp_swap", source, target: preset.target, tolerance: 0.24, update_palette: true }], preset.label);
-      showToast(`已应用${preset.label}`);
+      const res = await runOps([{ op: "ramp_swap", source, target: preset.target, tolerance: 0.24, update_palette: true }], preset.label);
+      if (!res) return;
+      const changed = res.last_change?.visible_pixels_changed ?? 0;
+      if (changed === 0) {
+        showToast("未匹配到当前画笔色附近的像素：请先用吸管 [I] 吸取画面主体色后再点换肤", true);
+      } else {
+        showToast(`已应用${preset.label}（替换 ${changed} 像素）`);
+      }
     } catch (err) {
       showToast(err.message, true);
     }
   };
 
-  $("btn-apply-fx").onclick = () => {
+  $("btn-apply-fx").onclick = async () => {
     const effect = $("anim-fx-select").value;
+    const frames = Math.max(2, Math.min(32, parseInt($("anim-fx-frames")?.value, 10) || 6));
+    const duration_ms = Math.max(16, Math.min(2000, parseInt($("anim-fx-ms")?.value, 10) || 100));
     const col = state.view.activeColor.endsWith("00") ? "#74f3ffff" : state.view.activeColor;
-    runOps([{ op: "animate_fx", effect, frames: 8, duration_ms: 90, color: col }], `生成动效 · ${effect}`);
+    const btn = $("btn-apply-fx");
+    btn.disabled = true;
+    btn.textContent = "生成中…";
+    try {
+      const res = await runOps(
+        [{ op: "animate_fx", effect, frames, duration_ms, color: col }],
+        `生成动效 · ${effect}`
+      );
+      if (res) {
+        showToast(`已生成动效（${frames} 帧 · ${duration_ms}ms）`);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "生成";
+    }
   };
 
   // Timeline Controls
@@ -2145,7 +2220,7 @@
       badge.classList.add("hidden");
     }
 
-    $("updates-current-label").textContent = `当前版本：v${data?.current_version || state.doc?.app_version || "0.8.0"}`;
+    $("updates-current-label").textContent = `当前版本：v${data?.current_version || state.doc?.app_version || APP_VERSION || "-"}`;
     $("updates-auto-check").checked = Boolean(data?.auto_check ?? true);
     const banner = $("updates-status-banner");
     banner.className = "updates-banner";

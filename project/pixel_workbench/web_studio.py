@@ -108,7 +108,7 @@ def reveal_in_explorer(target: Path) -> bool:
         return False
 
 STUDIO_UI_DIR = Path(__file__).resolve().parent / "studio_ui"
-MAX_BODY_BYTES = 24_000_000
+MAX_BODY_BYTES = 64_000_000
 _BUILD_HASH_FILES = ("web_studio.py", "paths.py", "updates.py", "service.py", "model.py")
 
 
@@ -613,8 +613,8 @@ class StudioServer:
                             raise PixelError("data_url is required")
                         b64 = data_url.split(",", 1)[1] if "," in data_url else data_url
                         raw_bytes = base64.b64decode(b64)
-                        if not raw_bytes or len(raw_bytes) > 16_000_000:
-                            raise PixelError("Uploaded image is empty or exceeds 16MB")
+                        if not raw_bytes or len(raw_bytes) > 40_000_000:
+                            raise PixelError("Uploaded image is empty or exceeds 40MB")
                         with Image.open(io.BytesIO(raw_bytes)) as img:
                             rgba_img = img.convert("RGBA")
                         with tempfile.TemporaryDirectory(prefix="pixloom-upload-") as tmpdir:

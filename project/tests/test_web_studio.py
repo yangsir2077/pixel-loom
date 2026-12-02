@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 
 from PIL import Image
 
+from pixel_workbench import __version__
 from pixel_workbench.cli import Client
 from pixel_workbench.model import Document
 from pixel_workbench.updates import Release, Version
@@ -48,6 +49,9 @@ class WebStudioTests(unittest.TestCase):
                 self.assertIn("text/html", ctype)
                 html = raw.decode("utf-8")
                 self.assertIn(srv.studio_token, html)
+                self.assertIn(f"v{__version__}", html)
+                self.assertNotIn("{{APP_VERSION}}", html)
+                self.assertNotIn("tide-lantern.webp", html)
                 for marker in ('data-panel="palette"', 'id="resizer-left"', 'id="floating-layer"', 'id="dropzone-left"'):
                     self.assertIn(marker, html)
 

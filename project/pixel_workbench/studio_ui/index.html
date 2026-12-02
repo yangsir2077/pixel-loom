@@ -322,7 +322,7 @@
                 <option value="crimson_ember">绯红熔岩配色</option>
                 <option value="arcane_violet">幽紫秘法配色</option>
               </select>
-              <button id="btn-apply-skin" class="mini-btn accent-tint">换肤</button>
+              <button id="btn-apply-skin" class="mini-btn accent-tint" title="先用吸管 [I] 吸取画面主体色，再替换为目标色系">换肤</button>
             </div>
             <div class="fx-row">
               <select id="anim-fx-select" class="studio-select compact" aria-label="组合动效预设">
@@ -330,8 +330,22 @@
                 <option value="pulse_glow">发光脉动循环</option>
                 <option value="particles">微光粒子循环</option>
                 <option value="swing">轻柔摇摆循环</option>
+                <option value="shake">打击震动循环</option>
+                <option value="flicker">火焰霓虹闪烁</option>
+                <option value="squash_stretch">挤压弹跳循环</option>
               </select>
               <button id="btn-apply-fx" class="mini-btn accent-tint">生成</button>
+            </div>
+            <div class="fx-params-row">
+              <label class="fx-param" title="生成动画帧数">
+                <span>帧数</span>
+                <input id="anim-fx-frames" type="number" min="2" max="32" value="6" />
+              </label>
+              <label class="fx-param" title="每帧停留毫秒数">
+                <span>帧率</span>
+                <input id="anim-fx-ms" type="number" min="16" max="2000" step="10" value="100" />
+                <span>ms</span>
+              </label>
             </div>
           </div>
           <div class="float-resize-handle" title="拖拽缩放浮动面板"></div>
@@ -370,14 +384,14 @@
             <div class="divider-v sm"></div>
 
             <label class="dur-control" title="当前帧停留毫秒">
-              <input id="frame-dur-input" type="number" min="16" max="10000" step="5" value="85" />
+              <input id="frame-dur-input" type="number" min="16" max="10000" step="5" value="100" />
               <span>ms</span>
             </label>
             <button id="btn-frame-dur-apply" class="mini-btn">应用</button>
           </div>
 
           <div class="timeline-right">
-            <span id="timeline-telemetry" class="timeline-telemetry">1.02s · 11.8 FPS · 01 / 12 帧</span>
+            <span id="timeline-telemetry" class="timeline-telemetry">--</span>
             <div class="seg-group" id="timeline-view-group">
               <button class="seg-btn active" data-tview="matrix">图层矩阵</button>
               <button class="seg-btn" data-tview="filmstrip">缩略图</button>
@@ -472,7 +486,7 @@
           <div class="form-field">
             <label>保存文件名或完整路径</label>
             <div class="input-with-btn">
-              <input id="export-filename" class="studio-input" type="text" value="tide-lantern.webp" />
+              <input id="export-filename" class="studio-input" type="text" value="" placeholder="例如：artwork.webp" />
               <button id="btn-export-browse" class="pill-btn sm-btn" type="button" title="打开系统保存对话框自选位置">浏览…</button>
             </div>
           </div>
@@ -486,7 +500,7 @@
       <div class="modal-footer">
         <button class="pill-btn" data-close-modal="modal-export">关闭</button>
         <div class="spacer"></div>
-        <button id="btn-export-run" class="primary-btn">保存到工作区并下载</button>
+        <button id="btn-export-run" class="primary-btn">导出并保存到目录</button>
       </div>
     </div>
   </div>
@@ -624,7 +638,7 @@
       <div class="modal-header">
         <div class="modal-title-group">
           <h3>检查新版本 · Release Updates</h3>
-          <span id="updates-current-label" class="modal-sub">当前版本：v0.8.0</span>
+          <span id="updates-current-label" class="modal-sub">当前版本：v{{APP_VERSION}}</span>
         </div>
         <button class="icon-btn sm" data-close-modal="modal-updates">✕</button>
       </div>
