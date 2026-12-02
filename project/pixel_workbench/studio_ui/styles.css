@@ -1673,3 +1673,71 @@ button:disabled {
   font-size: 10.5px;
   color: var(--text-muted);
 }
+
+/* Workspace & Browse Controls */
+.input-with-btn {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.input-with-btn .studio-input {
+  flex: 1;
+  min-width: 0;
+}
+.sm-btn {
+  height: 32px;
+  padding: 0 10px;
+  flex-shrink: 0;
+}
+
+.export-dir-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: var(--bg-base);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.export-dir-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.inline-link-btn {
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.inline-link-btn:hover {
+  text-decoration: underline;
+}
+
+.ws-path-box {
+  padding: 8px 10px;
+  background: var(--bg-base);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+  word-break: break-all;
+  user-select: text;
+}
+.ws-path-box.subtle {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}

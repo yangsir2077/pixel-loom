@@ -1076,7 +1076,7 @@
       updateExportFilename();
     };
   });
-  $("btn-export").onclick = () => {
+  $("btn-export").onclick = async () => {
     $("export-result-banner").classList.add("hidden");
     exportKind = (state.doc?.frames?.length || 1) > 1 ? "webp" : "png";
     document.querySelectorAll("#export-kind-group .format-pill").forEach((p) => {
@@ -1084,6 +1084,28 @@
     });
     updateExportFilename();
     openModal("modal-export");
+    try {
+      const ws = await api("GET", "/api/workspace");
+      $("export-dir-hint").textContent = `当前默认导出目录：${ws.exports_directory}`;
+    } catch (_) {}
+  };
+  $("btn-export-browse").onclick = async () => {
+    try {
+      const picked = await api("POST", "/api/dialog/pick", {
+        kind: "save_export",
+        export_kind: exportKind,
+        filename: $("export-filename").value.trim(),
+      });
+      if (!picked.cancelled && picked.path) {
+        $("export-filename").value = picked.path;
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+  $("btn-export-change-dir").onclick = () => {
+    closeModal("modal-export");
+    openWorkspaceModal();
   };
   $("btn-export-run").onclick = async () => {
     try {
@@ -1098,14 +1120,99 @@
       }
       const res = await api("POST", "/api/export", payload);
       const banner = $("export-result-banner");
-      banner.innerHTML = `<span>已导出：${escapeHtml(res.path)}</span>` +
-        (res.download_url ? `<a href="${res.download_url}" download>立即下载</a>` : "");
+      banner.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">已导出：${escapeHtml(res.path)}</span>` +
+        `<div class="banner-actions"><button id="btn-banner-reveal" class="inline-link-btn" type="button">打开所在文件夹</button>` +
+        (res.download_url ? `<a href="${res.download_url}" download>下载副本</a>` : "") + `</div>`;
+      $("btn-banner-reveal").onclick = () => revealTarget("last_export");
       banner.classList.remove("hidden");
       showToast("导出成功");
     } catch (err) {
       showToast(err.message, true);
     }
   };
+
+  async function revealTarget(target) {
+    try {
+      await api("POST", "/api/workspace/reveal", { target });
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function openLocalProject() {
+    try {
+      const picked = await api("POST", "/api/dialog/pick", { kind: "open_project" });
+      if (!picked.cancelled && picked.path) {
+        const res = await postAction("/api/open", { path: picked.path }, "已打开工程");
+        if (res) {
+          state.view.fittedOnce = false;
+          fitCanvas();
+        }
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function saveAsProject() {
+    try {
+      const picked = await api("POST", "/api/dialog/pick", {
+        kind: "save_project",
+        filename: `${state.doc?.name || "artwork"}.pixloom`,
+      });
+      if (!picked.cancelled && picked.path) {
+        await postAction("/api/save", { path: picked.path, overwrite: true }, "工程已另存");
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function openWorkspaceModal() {
+    openModal("modal-workspace");
+    try {
+      const ws = await api("GET", "/api/workspace");
+      renderWorkspaceInfo(ws);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function renderWorkspaceInfo(ws) {
+    $("ws-current-path").textContent = ws.workspace || "-";
+    $("ws-projects-path").textContent = ws.projects_directory || "-";
+    $("ws-exports-path").textContent = ws.exports_directory || "-";
+    $("ws-mode-tag").textContent = ws.is_custom_workspace ? "已自定义" : "系统默认";
+    if ($("export-dir-hint")) {
+      $("export-dir-hint").textContent = `当前默认导出目录：${ws.exports_directory || "-"}`;
+    }
+  }
+
+  $("btn-ws-choose").onclick = async () => {
+    try {
+      const picked = await api("POST", "/api/dialog/pick", { kind: "directory" });
+      if (!picked.cancelled && picked.path) {
+        const res = await api("POST", "/api/workspace/set", { path: picked.path });
+        renderWorkspaceInfo(res);
+        applyServerState(res, { fromSelf: true });
+        showToast(`默认保存目录已切换为：${res.workspace}`);
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+  $("btn-ws-reset").onclick = async () => {
+    try {
+      const res = await api("POST", "/api/workspace/set", { reset: true });
+      renderWorkspaceInfo(res);
+      applyServerState(res, { fromSelf: true });
+      showToast("已恢复系统默认工作区");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+  $("btn-ws-open-projects").onclick = () => revealTarget("projects");
+  $("btn-ws-open-exports").onclick = () => revealTarget("exports");
 
   // New Canvas Modal
   document.querySelectorAll("[data-newsize]").forEach((btn) => {
@@ -1177,6 +1284,10 @@
     { name: "图层 · 自动按明度拆层 (split_layers)", key: "", run: () => $("btn-layer-split").click() },
     { name: "检查 · 像素质量体检 (Pixel Audit)", key: "", run: openAuditModal },
     { name: "文件 · 新建画布", key: "Ctrl+N", run: () => openModal("modal-new") },
+    { name: "文件 · 打开本地工程…", key: "Ctrl+O", run: openLocalProject },
+    { name: "文件 · 另存为工程…", key: "Ctrl+Shift+S", run: saveAsProject },
+    { name: "文件 · 设置默认保存目录", key: "", run: openWorkspaceModal },
+    { name: "文件 · 打开导出文件夹", key: "", run: () => revealTarget("exports") },
     { name: "文件 · 图片转像素画 (Pixelize)", key: "", run: () => openModal("modal-pixelize") },
     { name: "文件 · 导出 PNG / 精灵表 / WebP / APNG", key: "", run: () => $("btn-export").click() },
     { name: "帮助 · 检查新版本更新", key: "", run: openUpdatesModal },
@@ -1267,12 +1378,12 @@
       $("project-popover").classList.add("hidden");
       const act = btn.dataset.action;
       if (act === "new-modal") openModal("modal-new");
+      if (act === "open-local") openLocalProject();
       if (act === "save-project") postAction("/api/save", { overwrite: true }, "工程已保存");
-      if (act === "save-as-project") {
-        const name = prompt("另存文件名：", `${state.doc?.name || "artwork"}.pixloom`);
-        if (name && name.trim()) postAction("/api/save", { path: name.trim(), overwrite: true }, "已另存");
-      }
+      if (act === "save-as-project") saveAsProject();
       if (act === "open-pixelize") openModal("modal-pixelize");
+      if (act === "workspace-settings") openWorkspaceModal();
+      if (act === "reveal-projects") revealTarget("projects");
       if (act === "check-updates") openUpdatesModal();
       if (act === "reset-layout") resetLayout();
       if (act === "shutdown-server") {
@@ -1437,7 +1548,13 @@
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
-      postAction("/api/save", { overwrite: true }, "工程已保存");
+      if (e.shiftKey) saveAsProject();
+      else postAction("/api/save", { overwrite: true }, "工程已保存");
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      openLocalProject();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
@@ -1457,7 +1574,7 @@
     }
 
     if (e.key === "Escape") {
-      ["modal-audit", "modal-export", "modal-new", "modal-pixelize", "modal-updates", "modal-cmd"].forEach(closeModal);
+      ["modal-audit", "modal-export", "modal-new", "modal-pixelize", "modal-workspace", "modal-updates", "modal-cmd"].forEach(closeModal);
       $("project-popover").classList.add("hidden");
       return;
     }

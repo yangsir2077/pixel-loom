@@ -38,9 +38,12 @@
             <div class="popover-section">
               <div class="popover-heading">文件与工程</div>
               <button class="menu-item" data-action="new-modal"><span>新建画布…</span><kbd>Ctrl+N</kbd></button>
+              <button class="menu-item" data-action="open-local"><span>打开本地工程…</span><kbd>Ctrl+O</kbd></button>
               <button class="menu-item" data-action="save-project"><span>保存工程</span><kbd>Ctrl+S</kbd></button>
               <button class="menu-item" data-action="save-as-project"><span>另存为…</span><kbd>Ctrl+Shift+S</kbd></button>
               <button class="menu-item" data-action="open-pixelize"><span>图片像素化转换…</span></button>
+              <button class="menu-item" data-action="workspace-settings"><span>默认保存目录…</span></button>
+              <button class="menu-item" data-action="reveal-projects"><span>打开工程所在文件夹</span></button>
             </div>
             <div class="popover-divider"></div>
             <div class="popover-section">
@@ -470,9 +473,16 @@
             </select>
           </div>
           <div class="form-field">
-            <label>文件名（保存至工作区 exports/）</label>
-            <input id="export-filename" class="studio-input" type="text" value="tide-lantern.webp" />
+            <label>保存文件名或完整路径</label>
+            <div class="input-with-btn">
+              <input id="export-filename" class="studio-input" type="text" value="tide-lantern.webp" />
+              <button id="btn-export-browse" class="pill-btn sm-btn" type="button" title="打开系统保存对话框自选位置">浏览…</button>
+            </div>
           </div>
+        </div>
+        <div class="export-dir-bar">
+          <span id="export-dir-hint" class="export-dir-hint">当前默认导出目录：--</span>
+          <button id="btn-export-change-dir" class="inline-link-btn" type="button">更改默认目录</button>
         </div>
         <div id="export-result-banner" class="export-banner hidden"></div>
       </div>
@@ -566,6 +576,43 @@
         <button class="pill-btn" data-close-modal="modal-pixelize">取消</button>
         <div class="spacer"></div>
         <button id="btn-pix-apply" class="primary-btn" disabled>转换并打开为新画布</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Workspace & Default Save Location Modal -->
+  <div id="modal-workspace" class="modal-backdrop hidden">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3>默认保存目录与工作区设置</h3>
+          <span class="modal-sub">修改后立即生效并永久记住，以后所有工程与导出默认存入新目录</span>
+        </div>
+        <button class="icon-btn sm" data-close-modal="modal-workspace">✕</button>
+      </div>
+      <div class="form-stack">
+        <div class="form-field">
+          <label>当前默认工作区目录 <span id="ws-mode-tag" class="panel-badge">默认</span></label>
+          <div id="ws-current-path" class="ws-path-box">-</div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-field">
+            <label>工程目录 (projects)</label>
+            <div id="ws-projects-path" class="ws-path-box subtle">-</div>
+          </div>
+          <div class="form-field">
+            <label>导出目录 (exports)</label>
+            <div id="ws-exports-path" class="ws-path-box subtle">-</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-ws-choose" class="primary-btn">选择自定义文件夹…</button>
+        <button id="btn-ws-reset" class="pill-btn">恢复默认目录</button>
+        <div class="spacer"></div>
+        <button id="btn-ws-open-projects" class="pill-btn">打开工程文件夹</button>
+        <button id="btn-ws-open-exports" class="pill-btn">打开导出文件夹</button>
+        <button class="pill-btn" data-close-modal="modal-workspace">完成</button>
       </div>
     </div>
   </div>

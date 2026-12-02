@@ -244,6 +244,90 @@ class WebStudioTests(unittest.TestCase):
             finally:
                 srv.close()
 
+    def test_workspace_override_dialog_pick_and_reveal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            srv = StudioServer(
+                doc=Document(16, 16, "CustomSave"),
+                workspace=root / "work",
+                runtime=root / "run",
+                enable_bridge=False,
+            )
+            hdr = {"X-Studio-Token": srv.studio_token}
+            custom_ws = root / "my-pixel-art"
+            try:
+                # 1. Switch default workspace directory persistently
+                s_set, _, raw_set = _http_call(
+                    f"{srv.url}/api/workspace/set",
+                    method="POST",
+                    headers=hdr,
+                    payload={"path": str(custom_ws)},
+                )
+                self.assertEqual(s_set, 200)
+                d_set = json.loads(raw_set)
+                self.assertTrue(d_set["is_custom_workspace"])
+                self.assertEqual(Path(d_set["workspace"]).resolve(), custom_ws.resolve())
+                self.assertTrue((root / "run" / "workspace-config.json").is_file())
+
+                # 2. Save & Export default into the newly chosen custom directory
+                s_save, _, raw_save = _http_call(f"{srv.url}/api/save", method="POST", headers=hdr, payload={})
+                self.assertEqual(s_save, 200)
+                self.assertTrue(Path(json.loads(raw_save)["project_path"]).resolve().is_relative_to(custom_ws.resolve()))
+
+                s_exp, _, raw_exp = _http_call(
+                    f"{srv.url}/api/export",
+                    method="POST",
+                    headers=hdr,
+                    payload={"kind": "png", "scale": 2, "path": "custom.png"},
+                )
+                self.assertEqual(s_exp, 200)
+                exp_path = Path(json.loads(raw_exp)["path"]).resolve()
+                self.assertTrue(exp_path.is_file())
+                self.assertTrue(exp_path.is_relative_to(custom_ws.resolve()))
+
+                # 3. Dialog pick & reveal endpoints (mocked OS dialogs)
+                with patch("pixel_workbench.web_studio.pick_native_path", return_value=str(custom_ws / "chosen.png")):
+                    s_pick, _, raw_pick = _http_call(
+                        f"{srv.url}/api/dialog/pick",
+                        method="POST",
+                        headers=hdr,
+                        payload={"kind": "save_export", "export_kind": "png"},
+                    )
+                    self.assertEqual(s_pick, 200)
+                    self.assertFalse(json.loads(raw_pick)["cancelled"])
+
+                with patch("pixel_workbench.web_studio.reveal_in_explorer", return_value=True) as mock_rev:
+                    s_rev, _, raw_rev = _http_call(
+                        f"{srv.url}/api/workspace/reveal",
+                        method="POST",
+                        headers=hdr,
+                        payload={"target": "last_export"},
+                    )
+                    self.assertEqual(s_rev, 200)
+                    self.assertEqual(Path(json.loads(raw_rev)["revealed"]).resolve(), exp_path)
+                    mock_rev.assert_called_once()
+
+                s_bad, _, _ = _http_call(
+                    f"{srv.url}/api/workspace/reveal",
+                    method="POST",
+                    headers=hdr,
+                    payload={"target": "C:/Windows"},
+                )
+                self.assertEqual(s_bad, 400)
+
+                # 4. Reset back to default workspace
+                s_res, _, raw_res = _http_call(
+                    f"{srv.url}/api/workspace/set",
+                    method="POST",
+                    headers=hdr,
+                    payload={"reset": True},
+                )
+                self.assertEqual(s_res, 200)
+                self.assertFalse(json.loads(raw_res)["is_custom_workspace"])
+                self.assertFalse((root / "run" / "workspace-config.json").exists())
+            finally:
+                srv.close()
+
 
 if __name__ == "__main__":
     unittest.main()

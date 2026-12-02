@@ -25,11 +25,84 @@ from PIL import Image
 from . import __version__
 from .bridge import Bridge
 from .model import Document, PixelError, atomic_json, integer
-from .paths import RUNTIME, WORKSPACE, prepare
+from .paths import RUNTIME, WORKSPACE, load_workspace_override, prepare, save_workspace_override
 from .pixel_art import audit_pixel_art, list_palettes
 from .service import DocumentService, JSON_TYPE, png_bytes
 from .updates import check_update_status, load_update_prefs, save_update_prefs
 from .workflows import symmetric_ops
+
+_TK_PICKER_SCRIPT = """
+import json, sys, tkinter as tk
+from tkinter import filedialog
+cfg = json.loads(sys.argv[1])
+root = tk.Tk()
+root.withdraw()
+try:
+    root.attributes("-topmost", True)
+except Exception:
+    pass
+kind = cfg.get("kind")
+if kind == "directory":
+    out = filedialog.askdirectory(title=cfg.get("title") or "选择文件夹", initialdir=cfg.get("initialdir") or None)
+elif kind == "open_project":
+    out = filedialog.askopenfilename(
+        title=cfg.get("title") or "打开 Pixel Loom 工程",
+        initialdir=cfg.get("initialdir") or None,
+        filetypes=cfg.get("filetypes") or [("Pixel Loom 工程", "*.pixloom"), ("所有文件", "*.*")],
+    )
+else:
+    out = filedialog.asksaveasfilename(
+        title=cfg.get("title") or "选择保存位置",
+        initialdir=cfg.get("initialdir") or None,
+        initialfile=cfg.get("initialfile") or "",
+        defaultextension=cfg.get("defaultextension") or "",
+        filetypes=cfg.get("filetypes") or [("所有文件", "*.*")],
+    )
+root.destroy()
+print(out or "")
+""".strip()
+
+
+def pick_native_path(kind: str, *, title: str = "", initialdir: str = "", initialfile: str = "", defaultextension: str = "", filetypes=None) -> str | None:
+    """Launch an isolated lightweight OS native file/folder dialog without blocking Tk threads."""
+    spec = {
+        "kind": kind,
+        "title": title,
+        "initialdir": initialdir,
+        "initialfile": initialfile,
+        "defaultextension": defaultextension,
+        "filetypes": filetypes,
+    }
+    creation = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    res = subprocess.run(
+        [sys.executable, "-c", _TK_PICKER_SCRIPT, json.dumps(spec, ensure_ascii=False)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=180,
+        creationflags=creation,
+    )
+    if res.returncode != 0:
+        return None
+    chosen = res.stdout.strip()
+    return chosen or None
+
+
+def reveal_in_explorer(target: Path) -> bool:
+    """Open OS file manager at folder or highlight exported/project file."""
+    resolved = Path(target).resolve()
+    try:
+        if os.name == "nt":
+            if resolved.is_file():
+                subprocess.Popen(["explorer.exe", "/select,", str(resolved)])
+            else:
+                os.startfile(str(resolved))
+            return True
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        subprocess.Popen([opener, str(resolved.parent if resolved.is_file() else resolved)])
+        return True
+    except OSError:
+        return False
 
 STUDIO_UI_DIR = Path(__file__).resolve().parent / "studio_ui"
 MAX_BODY_BYTES = 24_000_000
@@ -160,6 +233,8 @@ class StudioServer:
         self.studio_token = secrets.token_urlsafe(32)
         self.studio_path = self.runtime / "studio.json"
         self.bridge = Bridge(session_path=self.runtime / "session.json") if enable_bridge else None
+        self.default_workspace = (self.runtime.parent / "workspace").resolve()
+        self._last_export_path: Path | None = None
         self._audit_cache: dict[str, object] = {"key": None, "score": 100}
         self._stop_event = threading.Event()
         self._closed = False
@@ -185,6 +260,9 @@ class StudioServer:
                     self.send_header("Content-Length", str(len(raw)))
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("X-Content-Type-Options", "nosniff")
+                    if status >= 400:
+                        self.send_header("Connection", "close")
+                        self.close_connection = True
                     if extra_headers:
                         for k, v in extra_headers.items():
                             self.send_header(k, v)
@@ -314,7 +392,8 @@ class StudioServer:
                         exports_root = (owner.workspace / "exports").resolve()
                         candidate = Path(req_path)
                         target = (candidate if candidate.is_absolute() else exports_root / candidate).resolve()
-                        if not target.is_relative_to(exports_root) or not target.is_file():
+                        is_last = owner._last_export_path is not None and target == owner._last_export_path.resolve()
+                        if (not target.is_relative_to(exports_root) and not is_last) or not target.is_file():
                             raise PixelError("Export file not found in workspace exports directory", code="NOT_FOUND")
                         ctype = CONTENT_TYPES.get(target.suffix.lower()) or "application/octet-stream"
                         self._send(
@@ -337,21 +416,35 @@ class StudioServer:
 
                     if path == "/api/workspace":
                         data, _ = owner.service.dispatch("GET", "/workspace", query=query)
+                        data["default_workspace"] = str(owner.default_workspace)
+                        data["is_custom_workspace"] = load_workspace_override(owner.runtime) is not None
+                        data["current_project_path"] = str(owner.service.path) if owner.service.path else None
                         self._send(200, data)
                         return
 
                     self._send(404, {"ok": False, "error": f"Unknown API endpoint: {path}"})
 
+            def _drain_small_body(self):
+                try:
+                    cl = int(self.headers.get("Content-Length", "0") or "0")
+                    if 0 < cl <= 65536:
+                        self.rfile.read(cl)
+                except (ValueError, OSError):
+                    pass
+
             def do_POST(self):
                 parsed = urlparse(self.path)
                 query = parse_qs(parsed.query)
                 if not self._allowed_origin():
+                    self._drain_small_body()
                     self._send(403, {"ok": False, "error": "Cross-origin access forbidden"})
                     return
                 if not parsed.path.startswith("/api/"):
+                    self._drain_small_body()
                     self._send(404, {"ok": False, "error": "Not found"})
                     return
                 if not self._check_auth(query, allow_query=False):
+                    self._drain_small_body()
                     self._send(401, {"ok": False, "error": "Invalid or missing studio token"})
                     return
                 try:
@@ -361,6 +454,37 @@ class StudioServer:
                     self._send_error(exc)
 
             def _handle_api_post(self, path: str, payload: dict):
+                if path == "/api/dialog/pick":
+                    kind = str(payload.get("kind") or "directory")
+                    if kind not in ("directory", "open_project", "save_project", "save_export"):
+                        raise PixelError("Unsupported dialog kind")
+                    with owner.lock:
+                        ws = owner.workspace
+                        doc_name = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in owner.service.doc.name).strip("-") or "artwork"
+                    if kind == "directory":
+                        initial = str(payload.get("initialdir") or ws)
+                        chosen = pick_native_path("directory", title="选择 Pixel Loom 默认保存工作区文件夹", initialdir=initial)
+                    elif kind == "open_project":
+                        initial = str(ws / "projects")
+                        chosen = pick_native_path("open_project", title="打开本地 .pixloom 工程", initialdir=initial, filetypes=[("Pixel Loom 工程", "*.pixloom"), ("所有文件", "*.*")])
+                    elif kind == "save_project":
+                        initial = str(ws / "projects")
+                        chosen = pick_native_path("save_project", title="工程另存为", initialdir=initial, initialfile=str(payload.get("filename") or f"{doc_name}.pixloom"), defaultextension=".pixloom", filetypes=[("Pixel Loom 工程", "*.pixloom")])
+                    else:
+                        exp_kind = str(payload.get("export_kind") or "png")
+                        ext_map = {
+                            "png": (".png", [("透明 PNG", "*.png")]),
+                            "sheet": (".png", [("精灵表 PNG", "*.png")]),
+                            "gif": (".gif", [("动图 GIF", "*.gif")]),
+                            "webp": (".webp", [("无损动图 WebP", "*.webp")]),
+                            "apng": (".png", [("无损动图 APNG", "*.png")]),
+                        }
+                        dext, ftypes = ext_map.get(exp_kind, (".png", [("所有文件", "*.*")]))
+                        initial = str(ws / "exports")
+                        chosen = pick_native_path("save_export", title="选择导出保存路径", initialdir=initial, initialfile=str(payload.get("filename") or f"{doc_name}{dext}"), defaultextension=dext, filetypes=ftypes)
+                    self._send(200, {"ok": True, "path": chosen, "cancelled": chosen is None})
+                    return
+
                 with owner.lock:
                     if path == "/api/command":
                         ops = payload.get("ops")
@@ -445,11 +569,14 @@ class StudioServer:
                             exp_payload["path"] = str(Path("exports") / p)
                         exp_payload.setdefault("overwrite", True)
                         result, _ = owner.service.dispatch("POST", "/export", payload=exp_payload)
-                        exported_file = Path(result.get("path", exp_payload["path"]))
+                        exported_file = Path(result.get("path", exp_payload["path"])).resolve()
+                        owner._last_export_path = exported_file
                         exports_root = (owner.workspace / "exports").resolve()
-                        if exported_file.resolve().is_relative_to(exports_root):
-                            rel = exported_file.resolve().relative_to(exports_root).as_posix()
+                        if exported_file.is_relative_to(exports_root):
+                            rel = exported_file.relative_to(exports_root).as_posix()
                             result["download_url"] = f"/api/export-download?path={quote(rel)}&token={owner.studio_token}"
+                        else:
+                            result["download_url"] = f"/api/export-download?path={quote(str(exported_file))}&token={owner.studio_token}"
                         self._send(200, result)
                         return
 
@@ -480,6 +607,47 @@ class StudioServer:
                         if payload.get("apply", True):
                             result.update(owner.enriched_state())
                         self._send(200, result)
+                        return
+
+                    if path == "/api/workspace/set":
+                        reset = bool(payload.get("reset"))
+                        if reset:
+                            new_ws = save_workspace_override(None, runtime=owner.runtime)
+                        else:
+                            raw_ws = str(payload.get("path") or "").strip()
+                            if not raw_ws:
+                                raise PixelError("path is required when reset is false")
+                            new_ws = save_workspace_override(raw_ws, runtime=owner.runtime)
+                        owner.workspace = new_ws
+                        owner.service.workspace = new_ws
+                        owner.service.projects.workspace = new_ws
+                        self._send(200, {
+                            "ok": True,
+                            "workspace": str(new_ws),
+                            "projects_directory": str(new_ws / "projects"),
+                            "exports_directory": str(new_ws / "exports"),
+                            "default_workspace": str(owner.default_workspace),
+                            "is_custom_workspace": load_workspace_override(owner.runtime) is not None,
+                            **owner.enriched_state(),
+                        })
+                        return
+
+                    if path == "/api/workspace/reveal":
+                        target_kind = str(payload.get("target") or "exports")
+                        if target_kind == "workspace":
+                            chosen = owner.workspace
+                        elif target_kind == "projects":
+                            chosen = owner.workspace / "projects"
+                        elif target_kind == "exports":
+                            chosen = owner.workspace / "exports"
+                        elif target_kind == "current":
+                            chosen = owner.service.path if (owner.service.path and owner.service.path.exists()) else (owner.workspace / "projects")
+                        elif target_kind == "last_export":
+                            chosen = owner._last_export_path if (owner._last_export_path and owner._last_export_path.exists()) else (owner.workspace / "exports")
+                        else:
+                            raise PixelError("target must be workspace, projects, exports, current, or last_export")
+                        reveal_in_explorer(chosen)
+                        self._send(200, {"ok": True, "revealed": str(chosen)})
                         return
 
                     if path == "/api/updates/prefs":
