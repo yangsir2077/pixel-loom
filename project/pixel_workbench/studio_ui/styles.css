@@ -172,6 +172,7 @@ button:disabled {
 .pill-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   height: 30px;
   padding: 0 11px;
@@ -181,6 +182,8 @@ button:disabled {
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.12s, border-color 0.12s;
 }
 .pill-btn:hover:not(:disabled) {
@@ -191,6 +194,7 @@ button:disabled {
 .primary-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   height: 30px;
   padding: 0 13px;
@@ -199,6 +203,8 @@ button:disabled {
   color: var(--accent-fg);
   font-weight: 600;
   font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.12s, transform 0.08s;
 }
 .primary-btn:hover:not(:disabled) {
@@ -1001,8 +1007,8 @@ button:disabled {
 
 /* Toast Stack */
 .toast-stack {
-  position: absolute;
-  top: 14px;
+  position: fixed;
+  top: 18px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1010,7 +1016,7 @@ button:disabled {
   align-items: center;
   gap: 6px;
   pointer-events: none;
-  z-index: 40;
+  z-index: 260;
 }
 
 .toast {
@@ -1464,6 +1470,12 @@ button:disabled {
   border-radius: 999px;
   background: var(--green-soft);
   color: var(--green);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+.audit-score-pill.refreshed {
+  transform: scale(1.06);
 }
 
 .audit-metrics {
@@ -1733,6 +1745,13 @@ button:disabled {
 .ws-path-box.subtle {
   color: var(--text-secondary);
   font-size: 11px;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .banner-actions {

@@ -223,9 +223,6 @@
       <main id="canvas-stage" class="canvas-stage">
         <canvas id="stage-canvas"></canvas>
 
-        <!-- Toast stack -->
-        <div id="toast-stack" class="toast-stack"></div>
-
         <!-- Floating Bottom-Left Zoom & Telemetry Pill -->
         <div class="stage-hud-pill">
           <span id="hud-coords" class="hud-coords">X --  Y --</span>
@@ -409,7 +406,7 @@
       <div class="modal-header">
         <div class="modal-title-group">
           <h3>像素质量体检 · Pixel Audit</h3>
-          <span class="modal-sub">特效层 / 阴影层自动豁免误判</span>
+          <span id="audit-modal-sub" class="modal-sub">特效层 / 阴影层自动豁免误判</span>
         </div>
         <span id="audit-modal-score" class="audit-score-pill">100 分</span>
       </div>
@@ -597,22 +594,26 @@
         </div>
         <div class="form-row-2">
           <div class="form-field">
-            <label>工程目录 (projects)</label>
+            <div class="field-label-row">
+              <label>工程目录 (projects)</label>
+              <button id="btn-ws-open-projects" class="inline-link-btn" type="button">打开文件夹</button>
+            </div>
             <div id="ws-projects-path" class="ws-path-box subtle">-</div>
           </div>
           <div class="form-field">
-            <label>导出目录 (exports)</label>
+            <div class="field-label-row">
+              <label>导出目录 (exports)</label>
+              <button id="btn-ws-open-exports" class="inline-link-btn" type="button">打开文件夹</button>
+            </div>
             <div id="ws-exports-path" class="ws-path-box subtle">-</div>
           </div>
         </div>
       </div>
       <div class="modal-footer">
-        <button id="btn-ws-choose" class="primary-btn">选择自定义文件夹…</button>
-        <button id="btn-ws-reset" class="pill-btn">恢复默认目录</button>
+        <button id="btn-ws-choose" class="primary-btn" type="button">选择自定义文件夹…</button>
+        <button id="btn-ws-reset" class="pill-btn" type="button">恢复默认目录</button>
         <div class="spacer"></div>
-        <button id="btn-ws-open-projects" class="pill-btn">打开工程文件夹</button>
-        <button id="btn-ws-open-exports" class="pill-btn">打开导出文件夹</button>
-        <button class="pill-btn" data-close-modal="modal-workspace">完成</button>
+        <button class="pill-btn" type="button" data-close-modal="modal-workspace">完成</button>
       </div>
     </div>
   </div>
@@ -654,6 +655,9 @@
       <div id="cmd-results" class="cmd-results"></div>
     </div>
   </div>
+
+  <!-- Toast stack above modals -->
+  <div id="toast-stack" class="toast-stack"></div>
 
   <script src="/assets/app.js"></script>
 </body>

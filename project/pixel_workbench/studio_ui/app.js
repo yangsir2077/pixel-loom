@@ -85,6 +85,9 @@
 
   function showToast(msg, isError = false) {
     const stack = $("toast-stack");
+    while (stack.children.length >= 3) {
+      stack.firstElementChild.remove();
+    }
     const el = document.createElement("div");
     el.className = `toast${isError ? " error" : ""}`;
     el.textContent = msg;
@@ -1025,14 +1028,33 @@
     btn.onclick = () => closeModal(btn.dataset.closeModal);
   });
 
-  async function openAuditModal() {
+  async function openAuditModal(isRecheck = false) {
     openModal("modal-audit");
+    const recheckBtn = $("btn-audit-recheck");
+    recheckBtn.disabled = true;
+    recheckBtn.textContent = "体检中…";
     try {
       const report = await api("GET", "/api/audit");
       const score = report.score ?? 100;
       const pill = $("audit-modal-score");
       pill.textContent = `${score} 分`;
       pill.style.color = score >= 90 ? "var(--green)" : score >= 70 ? "var(--amber)" : "var(--danger)";
+      pill.classList.remove("refreshed");
+      void pill.offsetWidth;
+      pill.classList.add("refreshed");
+      setTimeout(() => pill.classList.remove("refreshed"), 220);
+
+      const chip = $("audit-score-chip");
+      if (chip) {
+        chip.textContent = String(score);
+        chip.classList.toggle("warn", score < 90);
+      }
+
+      const sub = $("audit-modal-sub");
+      if (sub) {
+        sub.textContent = `特效层 / 阴影层自动豁免误判 · 已更新 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`;
+      }
+
       $("audit-m-size").textContent = `${report.width}×${report.height} · ${report.frame_count}f`;
       $("audit-m-colors").textContent = String(report.unique_colors);
       $("audit-m-layers").textContent = `${Math.max(0, report.layer_count - (report.fx_layers || 0))} / ${report.fx_layers || 0}`;
@@ -1044,23 +1066,39 @@
       if (!report.warnings?.length) {
         notes.textContent = "✓ 当前像素主体清晰干净：无孤立噪点，未见异常半透脏边，特效与阴影层已自动豁免。";
       } else {
-        let txt = report.warnings.map((w) => `• ${w}`).join("\n");
+        const translatedWarnings = report.warnings.map((w) =>
+          w === "Canvas frame is completely empty."
+            ? "当前帧画布为空，请先绘制像素或打开一个工程后再体检。"
+            : w
+        );
+        let txt = translatedWarnings.map((w) => `• ${w}`).join("\n");
         if (report.suggestions?.length) {
           txt += "\n\n建议：\n" + report.suggestions.map((s) => `  → ${s}`).join("\n");
         }
         notes.textContent = txt;
       }
       $("btn-audit-clean").disabled = !report.orphan_pixels;
+      if (isRecheck) {
+        if (report.opaque_pixels === 0) {
+          showToast("重新体检完成：当前画布为空（0 分），请先绘制或打开工程");
+        } else {
+          showToast(`重新体检完成：${score} 分（孤立噪点 ${report.orphan_pixels} · 锯齿 ${report.jaggy_corners}）`);
+        }
+      }
     } catch (err) {
+      $("audit-notes").textContent = `体检失败：${err.message}`;
       showToast(err.message, true);
+    } finally {
+      recheckBtn.disabled = false;
+      recheckBtn.textContent = "重新体检";
     }
   }
 
-  $("btn-audit").onclick = openAuditModal;
-  $("btn-audit-recheck").onclick = openAuditModal;
+  $("btn-audit").onclick = () => openAuditModal(false);
+  $("btn-audit-recheck").onclick = () => openAuditModal(true);
   $("btn-audit-clean").onclick = async () => {
     await runOps([{ op: "cleanup", despeckle: true, dejag: false }], "清理主体孤立噪点");
-    openAuditModal();
+    await openAuditModal(true);
   };
 
   // Export Modal
@@ -1285,7 +1323,7 @@
     { name: "视图 · 切换 3×3 无缝平铺预览", key: "", run: () => $("btn-tile3x3").click() },
     { name: "视图 · 切换洋葱皮", key: "", run: () => $("btn-onion").click() },
     { name: "图层 · 自动按明度拆层 (split_layers)", key: "", run: () => $("btn-layer-split").click() },
-    { name: "检查 · 像素质量体检 (Pixel Audit)", key: "", run: openAuditModal },
+    { name: "检查 · 像素质量体检 (Pixel Audit)", key: "", run: () => openAuditModal(false) },
     { name: "文件 · 新建画布", key: "Ctrl+N", run: () => openModal("modal-new") },
     { name: "文件 · 打开本地工程…", key: "Ctrl+O", run: openLocalProject },
     { name: "文件 · 另存为工程…", key: "Ctrl+Shift+S", run: saveAsProject },
