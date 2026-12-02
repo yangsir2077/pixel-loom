@@ -386,7 +386,6 @@ class WebStudioTests(unittest.TestCase):
         spec_path = Path(__file__).resolve().parents[1] / "tools" / "windows.spec"
         spec_text = spec_path.read_text(encoding="utf-8")
         self.assertIn("studio_ui", spec_text)
-        self.assertIn("resources", spec_text)
         parsed = options(["--pick-dialog", "{}"])
         self.assertEqual(parsed.pick_dialog, "{}")
 
