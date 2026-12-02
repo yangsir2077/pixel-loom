@@ -14,7 +14,6 @@ def main():
         from pixel_workbench.app import Editor
         from pixel_workbench.model import Document
         root=tk.Tk();root.withdraw();editor=Editor(root)
-        root.after_cancel(editor.welcome_job);editor.welcome_job=None;editor.updates.preferences['check_on_startup']=False
         errors=[];root.report_callback_exception=lambda *args:errors.append(str(args[1]))
         def widgets(parent):
             for child in parent.winfo_children():yield child;yield from widgets(child)

@@ -30,9 +30,12 @@ def require_editor_version(running_version, health_version=None):
 
 
 def live_client():
+    from .paths import SESSION
+    if not SESSION.exists():
+        return None
     try:
         client = Client()
-        state = client.request("/health", timeout=2)
+        state = client.request("/health", timeout=0.4)
     except (RuntimeError, OSError, ValueError):
         return None
     require_editor_version(state.get("version"),state.get("version"))
@@ -41,7 +44,7 @@ def live_client():
     token=getattr(client,'token',None);url=getattr(client,'url',None)
     key=(url,token,__version__) if isinstance(url,str) and isinstance(token,str) else None
     if key is None or key not in _verified_sessions:
-        editor=client.request('/state',query={'compact':1},timeout=2)
+        editor=client.request('/state',query={'compact':1},timeout=0.5)
         require_editor_version(editor.get('app_version'),state.get('version'))
         if key is not None:
             _verified_sessions[key]=True

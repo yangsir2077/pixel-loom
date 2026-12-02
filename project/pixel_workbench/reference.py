@@ -18,14 +18,30 @@ from PIL import Image, ImageEnhance, ImageOps
 from typing_extensions import TypedDict
 
 from .model import Document, PixelError, atomic_json, hexcolor, integer, pixels
+from .pixel_art import PALETTES, pixelize_image
 
-DEFAULTS = {"width": 48, "height": 64, "colors": 24, "fit": "contain", "crop": None,
-            "brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "alpha_threshold": 128,
-            "style": "chibi", "brief": "仅生成自动像素底稿，保留原图比例、轮廓和五官；未明确要求时不做艺术重绘。"}
+DEFAULTS = {
+    "width": 48,
+    "height": 64,
+    "colors": 24,
+    "fit": "contain",
+    "crop": None,
+    "brightness": 1.0,
+    "contrast": 1.0,
+    "saturation": 1.0,
+    "alpha_threshold": 128,
+    "style": "chibi",
+    "method": "auto",
+    "dither": "none",
+    "palette_preset": None,
+    "edge_sharpen": 0.0,
+    "cleanup": False,
+    "brief": "将图片转换为高可读性的像素画底稿，保留原图比例与轮廓特征。",
+}
 
 
 class ReferenceSettings(TypedDict, total=False):
-    """Target pixel canvas, crop in stored reference pixels, palette and draft-only adjustments."""
+    """Target pixel canvas, crop in stored reference pixels, palette and pixelization adjustments."""
     width: int
     height: int
     colors: int
@@ -36,6 +52,11 @@ class ReferenceSettings(TypedDict, total=False):
     saturation: float
     alpha_threshold: int
     style: Literal["chibi", "scene", "item"]
+    method: Literal["auto", "area", "nearest", "lanczos"]
+    dither: Literal["none", "bayer2", "bayer4", "floyd"]
+    palette_preset: str | None
+    edge_sharpen: float
+    cleanup: bool
     brief: str
 
 
@@ -115,6 +136,19 @@ def validate_settings(settings, subject=None):
         value = result[key]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0.1 <= value <= 3:
             raise PixelError(f"{key} must be a finite number from 0.1 to 3")
+    if result["method"] not in ("auto", "area", "nearest", "lanczos"):
+        raise PixelError("method must be auto, area, nearest, or lanczos")
+    if result["dither"] not in ("none", "bayer2", "bayer4", "floyd"):
+        raise PixelError("dither must be none, bayer2, bayer4, or floyd")
+    if result["palette_preset"] is not None:
+        if not isinstance(result["palette_preset"], str) or result["palette_preset"].lower() not in PALETTES:
+            raise PixelError(f"Unknown palette_preset; available: {', '.join(PALETTES)}")
+        result["palette_preset"] = result["palette_preset"].lower()
+    sharpen = result["edge_sharpen"]
+    if isinstance(sharpen, bool) or not isinstance(sharpen, (int, float)) or not math.isfinite(sharpen) or not 0.0 <= sharpen <= 2.0:
+        raise PixelError("edge_sharpen must be between 0.0 and 2.0")
+    if not isinstance(result["cleanup"], bool):
+        raise PixelError("cleanup must be boolean")
     if result["crop"] is not None:
         rect = result["crop"]
         if not subject or not isinstance(rect, list) or len(rect) != 4:
@@ -188,29 +222,22 @@ def fit_image(image, size, mode="contain", resample=Image.Resampling.LANCZOS):
 
 
 def make_draft(context):
-    """Quantized seed only: no silhouette redesign, semantic segmentation or AI generation."""
+    """High-quality local pixelization: alpha-premultiplied resampling + OKLab quantization."""
     settings = context["settings"]
-    image = fit_image(adjusted_subject(context), (settings["width"], settings["height"]), settings["fit"])
-    alpha = image.getchannel("A").point(lambda value: 255 if value >= settings["alpha_threshold"] else 0)
-    # Transparent pixels must not consume the limited opaque palette.
-    rgb = image.convert("RGB")
-    visible = [p for p, a in zip(pixels(rgb), pixels(alpha)) if a]
-    if visible:
-        strip = Image.new("RGB", (len(visible), 1))
-        strip.putdata(visible)
-        palette_image = strip.quantize(colors=settings["colors"], method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-        count = len(palette_image.getcolors())
-        palette = palette_image.getpalette()[:count*3]
-        palette += palette[:3]*((768-len(palette))//3)
-        swatch = Image.new("P", (1, 1))
-        swatch.putpalette(palette)
-        output = rgb.quantize(palette=swatch, dither=Image.Dither.NONE).convert("RGBA")
-    else:
-        output = Image.new("RGBA", image.size)
-    output.putalpha(alpha)
-    # Canonical transparent RGB and a palette containing every output color.
-    output.paste((0, 0, 0, 0), mask=alpha.point(lambda value: 255-value))
-    palette = ["#00000000", *sorted({hexcolor(c) for c in pixels(output) if c[3]})]
+    source = adjusted_subject(context)
+    output, palette, _ = pixelize_image(
+        source,
+        settings["width"],
+        settings["height"],
+        colors=settings["colors"],
+        fit=settings["fit"],
+        method=settings.get("method", "auto"),
+        dither=settings.get("dither", "none"),
+        palette=settings.get("palette_preset"),
+        alpha_threshold=settings["alpha_threshold"],
+        edge_sharpen=float(settings.get("edge_sharpen", 0.0)),
+        cleanup=bool(settings.get("cleanup", False)),
+    )
     return output, palette
 
 

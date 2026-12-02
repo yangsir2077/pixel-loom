@@ -1,3 +1,3 @@
-"""Pixel Loom: a local, agent-operable pixel art workbench."""
+"""Pixel Loom: a lean, headless-first pixel art workbench for humans, CLI and AI agents."""
 
-__version__ = "0.7.19"
+__version__ = "0.8.0"

@@ -1,0 +1,583 @@
+"""Pixel Loom Studio — modern local web workbench hosted over DocumentService & Bridge."""
+from __future__ import annotations
+
+import base64
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import mimetypes
+import os
+from pathlib import Path
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs, quote, unquote, urlparse
+import webbrowser
+
+from PIL import Image
+
+from . import __version__
+from .bridge import Bridge
+from .model import Document, PixelError, atomic_json, integer
+from .paths import RUNTIME, WORKSPACE, prepare
+from .pixel_art import audit_pixel_art, list_palettes
+from .service import DocumentService, JSON_TYPE, png_bytes
+from .workflows import symmetric_ops
+
+STUDIO_UI_DIR = Path(__file__).resolve().parent / "studio_ui"
+MAX_BODY_BYTES = 24_000_000
+
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".json": "application/json; charset=utf-8",
+}
+
+
+def find_app_browser() -> str | None:
+    """Locate Edge or Chrome on Windows/macOS/Linux for chromeless --app mode."""
+    candidates = []
+    if os.name == "nt":
+        for env_key in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
+            base = os.environ.get(env_key)
+            if base:
+                candidates.append(Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe")
+                candidates.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
+        for drive_path in (
+            Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+            Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+            Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+        ):
+            candidates.append(drive_path)
+    elif sys.platform == "darwin":
+        candidates.extend([
+            Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        ])
+    else:
+        for cmd in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
+            found = shutil.which(cmd)
+            if found:
+                return found
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def open_studio_window(url: str, runtime_dir: Path | None = None) -> bool:
+    """Open the Studio URL in an isolated frameless app window if Edge/Chrome exists."""
+    browser = find_app_browser()
+    profile_dir = (Path(runtime_dir or RUNTIME) / "studio-profile").resolve()
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    if browser:
+        args = [
+            browser,
+            f"--app={url}",
+            "--window-size=1440,900",
+            f"--user-data-dir={profile_dir}",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ]
+        try:
+            creation = 0
+            if os.name == "nt":
+                creation = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen(
+                args,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creation,
+            )
+            return True
+        except OSError:
+            pass
+    try:
+        return webbrowser.open(url)
+    except Exception:
+        return False
+
+
+def _load_initial_document(project: str | Path | None, runtime_dir: Path) -> tuple[Document, Path | None]:
+    if project:
+        target = Path(project).expanduser().resolve()
+        return Document.open(target), target
+    last_file = runtime_dir / "last-project.json"
+    if last_file.exists():
+        try:
+            candidate = json.loads(last_file.read_text(encoding="utf-8")).get("path")
+            if candidate and Path(candidate).is_file():
+                target = Path(candidate).resolve()
+                return Document.open(target), target
+        except (OSError, ValueError, KeyError, PixelError):
+            pass
+    return Document(48, 48, "Untitled"), None
+
+
+class StudioServer:
+    """Local HTTP backend uniting Web Studio UI, DocumentService, and live MCP Bridge."""
+
+    def __init__(
+        self,
+        *,
+        doc: Document | None = None,
+        project: str | Path | None = None,
+        workspace: str | Path | None = None,
+        runtime: str | Path | None = None,
+        port: int = 0,
+        enable_bridge: bool = True,
+    ):
+        self.runtime = Path(runtime or RUNTIME).resolve()
+        self.workspace = Path(workspace or WORKSPACE).resolve()
+        for folder in (self.workspace / "projects", self.workspace / "exports", self.runtime / "recovery"):
+            folder.mkdir(parents=True, exist_ok=True)
+
+        self.lock = threading.RLock()
+        if doc is not None:
+            initial_doc, initial_path = doc, None
+        else:
+            initial_doc, initial_path = _load_initial_document(project, self.runtime)
+
+        self.service = DocumentService(initial_doc, workspace=self.workspace, runtime=self.runtime, mode="studio")
+        if initial_path is not None:
+            self.service.path = initial_path
+            self.service.saved_fingerprint = initial_doc.fingerprint()
+            self.service.remember_path()
+
+        self.studio_token = secrets.token_urlsafe(32)
+        self.studio_path = self.runtime / "studio.json"
+        self.bridge = Bridge(session_path=self.runtime / "session.json") if enable_bridge else None
+        self._audit_cache: dict[str, object] = {"key": None, "score": 100}
+        self._stop_event = threading.Event()
+        self._closed = False
+
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def _send(self, status: int, body: bytes | str | dict, content_type: str = JSON_TYPE, extra_headers: dict | None = None):
+                if isinstance(body, dict):
+                    raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                elif isinstance(body, str):
+                    raw = body.encode("utf-8")
+                else:
+                    raw = body
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    if extra_headers:
+                        for k, v in extra_headers.items():
+                            self.send_header(k, v)
+                    self.end_headers()
+                    self.wfile.write(raw)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    pass
+
+            def _allowed_origin(self) -> bool:
+                origin = self.headers.get("Origin")
+                if not origin:
+                    return True
+                return origin in (owner.url, f"http://localhost:{owner.port}")
+
+            def _check_auth(self, query: dict, *, allow_query: bool = False) -> bool:
+                header_tok = self.headers.get("X-Studio-Token", "")
+                if header_tok and hmac.compare_digest(header_tok, owner.studio_token):
+                    return True
+                if allow_query:
+                    q_tok = (query.get("token") or [""])[0]
+                    if q_tok and hmac.compare_digest(q_tok, owner.studio_token):
+                        return True
+                return False
+
+            def _read_json(self) -> dict:
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    raise PixelError("Invalid Content-Length")
+                if not 0 <= size <= MAX_BODY_BYTES:
+                    raise PixelError("Request body too large")
+                if size == 0:
+                    return {}
+                raw = self.rfile.read(size)
+                data = json.loads(raw.decode("utf-8-sig"))
+                if not isinstance(data, dict):
+                    raise PixelError("Request body must be a JSON object")
+                return data
+
+            def do_GET(self):
+                parsed = urlparse(self.path)
+                query = parse_qs(parsed.query)
+                if not self._allowed_origin():
+                    self._send(403, {"ok": False, "error": "Cross-origin access forbidden"})
+                    return
+
+                if parsed.path == "/health" or parsed.path == "/api/health":
+                    self._send(200, {"ok": True, "app": "Pixel Loom Studio", "version": __version__})
+                    return
+
+                if parsed.path in ("/", "/index.html"):
+                    html_file = STUDIO_UI_DIR / "index.html"
+                    if not html_file.is_file():
+                        self._send(500, {"ok": False, "error": "Studio UI assets missing"})
+                        return
+                    html = html_file.read_text(encoding="utf-8")
+                    html = html.replace("{{STUDIO_TOKEN}}", owner.studio_token)
+                    html = html.replace("{{APP_VERSION}}", __version__)
+                    self._send(200, html, CONTENT_TYPES[".html"])
+                    return
+
+                if parsed.path.startswith("/assets/"):
+                    rel = unquote(parsed.path[len("/assets/"):]).lstrip("/")
+                    target = (STUDIO_UI_DIR / rel).resolve()
+                    if not target.is_relative_to(STUDIO_UI_DIR.resolve()) or not target.is_file():
+                        self._send(404, {"ok": False, "error": "Asset not found"})
+                        return
+                    ctype = CONTENT_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+                    self._send(200, target.read_bytes(), ctype)
+                    return
+
+                if parsed.path in ("/api/frame.png", "/api/export-download"):
+                    if not self._check_auth(query, allow_query=True):
+                        self._send(401, {"ok": False, "error": "Invalid or missing studio token"})
+                        return
+                elif parsed.path.startswith("/api/"):
+                    if not self._check_auth(query, allow_query=False):
+                        self._send(401, {"ok": False, "error": "Invalid or missing studio token"})
+                        return
+                else:
+                    self._send(404, {"ok": False, "error": "Not found"})
+                    return
+
+                try:
+                    self._handle_api_get(parsed.path, query)
+                except Exception as exc:
+                    self._send_error(exc)
+
+            def _handle_api_get(self, path: str, query: dict):
+                qval = lambda k, d=None: query.get(k, [d])[0]
+                with owner.lock:
+                    if path == "/api/state":
+                        if qval("if_revision") is not None and qval("document_id") == owner.service.doc.id:
+                            try:
+                                if int(qval("if_revision")) == owner.service.doc.revision:
+                                    self._send(200, {
+                                        "ok": True,
+                                        "unchanged": True,
+                                        "document_id": owner.service.doc.id,
+                                        "revision": owner.service.doc.revision,
+                                    })
+                                    return
+                            except ValueError:
+                                pass
+                        self._send(200, owner.enriched_state())
+                        return
+
+                    if path == "/api/frame.png":
+                        doc = owner.service.doc
+                        frame = integer(int(qval("frame", doc.active_frame)), "frame", 0, len(doc.durations) - 1)
+                        scale = integer(int(qval("scale", 1)), "scale", 1, 32)
+                        checker_flag = qval("checker", "0") == "1"
+                        layer_id = qval("layer")
+                        layers = [layer_id] if layer_id else None
+                        image = doc.preview(frame=frame, scale=scale, checker=checker_flag, layers=layers)
+                        self._send(200, png_bytes(image), "image/png")
+                        return
+
+                    if path == "/api/export-download":
+                        req_path = qval("path", "")
+                        if not req_path:
+                            raise PixelError("path query parameter is required")
+                        exports_root = (owner.workspace / "exports").resolve()
+                        candidate = Path(req_path)
+                        target = (candidate if candidate.is_absolute() else exports_root / candidate).resolve()
+                        if not target.is_relative_to(exports_root) or not target.is_file():
+                            raise PixelError("Export file not found in workspace exports directory", code="NOT_FOUND")
+                        ctype = CONTENT_TYPES.get(target.suffix.lower()) or "application/octet-stream"
+                        self._send(
+                            200,
+                            target.read_bytes(),
+                            ctype,
+                            {"Content-Disposition": f'attachment; filename="{target.name}"'},
+                        )
+                        return
+
+                    if path == "/api/audit":
+                        data, _ = owner.service.dispatch("GET", "/audit", query=query)
+                        self._send(200, data)
+                        return
+
+                    if path == "/api/palettes":
+                        data, _ = owner.service.dispatch("GET", "/palettes", query=query)
+                        self._send(200, data)
+                        return
+
+                    if path == "/api/workspace":
+                        data, _ = owner.service.dispatch("GET", "/workspace", query=query)
+                        self._send(200, data)
+                        return
+
+                    self._send(404, {"ok": False, "error": f"Unknown API endpoint: {path}"})
+
+            def do_POST(self):
+                parsed = urlparse(self.path)
+                query = parse_qs(parsed.query)
+                if not self._allowed_origin():
+                    self._send(403, {"ok": False, "error": "Cross-origin access forbidden"})
+                    return
+                if not parsed.path.startswith("/api/"):
+                    self._send(404, {"ok": False, "error": "Not found"})
+                    return
+                if not self._check_auth(query, allow_query=False):
+                    self._send(401, {"ok": False, "error": "Invalid or missing studio token"})
+                    return
+                try:
+                    payload = self._read_json()
+                    self._handle_api_post(parsed.path, payload)
+                except Exception as exc:
+                    self._send_error(exc)
+
+            def _handle_api_post(self, path: str, payload: dict):
+                with owner.lock:
+                    if path == "/api/command":
+                        ops = payload.get("ops")
+                        if not isinstance(ops, list) or not ops:
+                            raise PixelError("ops must be a non-empty list")
+                        symmetry = payload.get("symmetry", "off")
+                        if symmetry == "none":
+                            symmetry = "off"
+                        if symmetry and symmetry != "off":
+                            expanded = []
+                            w, h = owner.service.doc.width, owner.service.doc.height
+                            for op in ops:
+                                expanded.extend(symmetric_ops(op, w, h, symmetry))
+                            ops = expanded
+                        owner.service.doc.apply(
+                            ops,
+                            label=payload.get("label", "Studio 画板操作"),
+                            expected_revision=payload.get("expected_revision"),
+                            expected_document_id=payload.get("expected_document_id"),
+                            source="手动",
+                        )
+                        view_only = all(op.get("op") in ("select", "selection_set") for op in ops)
+                        if not view_only:
+                            owner.service.autosave()
+                        self._send(200, {"ok": True, **owner.enriched_state()})
+                        return
+
+                    if path == "/api/undo":
+                        owner.service.dispatch("POST", "/undo", payload=payload)
+                        self._send(200, {"ok": True, **owner.enriched_state()})
+                        return
+
+                    if path == "/api/redo":
+                        owner.service.dispatch("POST", "/redo", payload=payload)
+                        self._send(200, {"ok": True, **owner.enriched_state()})
+                        return
+
+                    if path == "/api/new":
+                        owner.service.dispatch("POST", "/new", payload={"discard_changes": True, **payload})
+                        self._send(200, {"ok": True, **owner.enriched_state()})
+                        return
+
+                    if path == "/api/save":
+                        save_payload = dict(payload)
+                        if save_payload.get("path"):
+                            p = Path(str(save_payload["path"]))
+                            if not p.is_absolute() and "/" not in str(p) and "\\" not in str(p):
+                                save_payload["path"] = str(Path("projects") / p)
+                        elif not owner.service.path:
+                            safe_name = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in owner.service.doc.name).strip("-") or "untitled"
+                            save_payload["path"] = str(Path("projects") / f"{safe_name}.pixloom")
+                            save_payload.setdefault("overwrite", True)
+                        owner.service.dispatch("POST", "/save", payload=save_payload)
+                        self._send(200, {"ok": True, **owner.enriched_state()})
+                        return
+
+                    if path == "/api/open":
+                        open_payload = {"discard_changes": True, **payload}
+                        if open_payload.get("path"):
+                            p = Path(str(open_payload["path"]))
+                            if not p.is_absolute() and "/" not in str(p) and "\\" not in str(p):
+                                open_payload["path"] = str(Path("projects") / p)
+                        owner.service.dispatch("POST", "/open", payload=open_payload)
+                        self._send(200, {"ok": True, **owner.enriched_state()})
+                        return
+
+                    if path == "/api/projects":
+                        result, _ = owner.service.dispatch("POST", "/projects", payload=payload)
+                        self._send(200, {**result, **owner.enriched_state()})
+                        return
+
+                    if path == "/api/export":
+                        exp_payload = dict(payload)
+                        raw_path = str(exp_payload.get("path") or "").strip()
+                        if not raw_path:
+                            kind = exp_payload.get("kind", "png")
+                            ext = {"png": ".png", "sheet": ".png", "gif": ".gif", "webp": ".webp", "apng": ".png"}.get(kind, ".png")
+                            stem = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in owner.service.doc.name).strip("-") or "export"
+                            raw_path = f"{stem}{ext}"
+                        p = Path(raw_path)
+                        if not p.is_absolute() and "/" not in raw_path and "\\" not in raw_path:
+                            exp_payload["path"] = str(Path("exports") / p)
+                        exp_payload.setdefault("overwrite", True)
+                        result, _ = owner.service.dispatch("POST", "/export", payload=exp_payload)
+                        exported_file = Path(result.get("path", exp_payload["path"]))
+                        exports_root = (owner.workspace / "exports").resolve()
+                        if exported_file.resolve().is_relative_to(exports_root):
+                            rel = exported_file.resolve().relative_to(exports_root).as_posix()
+                            result["download_url"] = f"/api/export-download?path={quote(rel)}&token={owner.studio_token}"
+                        self._send(200, result)
+                        return
+
+                    if path == "/api/validate":
+                        result, _ = owner.service.dispatch("POST", "/validate", payload=payload)
+                        self._send(200, result)
+                        return
+
+                    if path == "/api/pixelize-upload":
+                        data_url = payload.get("data_url", "")
+                        if not data_url:
+                            raise PixelError("data_url is required")
+                        b64 = data_url.split(",", 1)[1] if "," in data_url else data_url
+                        raw_bytes = base64.b64decode(b64)
+                        if not raw_bytes or len(raw_bytes) > 16_000_000:
+                            raise PixelError("Uploaded image is empty or exceeds 16MB")
+                        with Image.open(io.BytesIO(raw_bytes)) as img:
+                            rgba_img = img.convert("RGBA")
+                        with tempfile.TemporaryDirectory(prefix="pixloom-upload-") as tmpdir:
+                            src_path = Path(tmpdir) / "source.png"
+                            rgba_img.save(src_path, format="PNG")
+                            pix_payload = {k: v for k, v in payload.items() if k not in ("data_url", "filename")}
+                            pix_payload["path"] = str(src_path)
+                            pix_payload.setdefault("discard_changes", True)
+                            if not pix_payload.get("name") and payload.get("filename"):
+                                pix_payload["name"] = Path(str(payload["filename"])).stem
+                            result = owner.service.pixelize_action(pix_payload)
+                        if payload.get("apply", True):
+                            result.update(owner.enriched_state())
+                        self._send(200, result)
+                        return
+
+                    if path == "/api/shutdown":
+                        owner.service.closing = True
+                        owner._stop_event.set()
+                        self._send(200, {"ok": True, "closing": True})
+                        threading.Thread(target=owner.close, daemon=True).start()
+                        return
+
+                    self._send(404, {"ok": False, "error": f"Unknown API endpoint: {path}"})
+
+            def _send_error(self, exc: Exception):
+                code = getattr(exc, "code", "INVALID_ARGUMENT")
+                status = 409 if code in ("REVISION_CONFLICT", "DOCUMENT_CONFLICT", "UNSAVED_CHANGES", "FILE_EXISTS", "REQUEST_ID_REUSED") else 404 if code == "NOT_FOUND" else 400
+                self._send(status, {
+                    "ok": False,
+                    "error": str(exc),
+                    "code": code,
+                    "recovery": getattr(exc, "recovery", None),
+                })
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        atomic_json(
+            self.studio_path,
+            {"url": self.url, "token": self.studio_token, "version": __version__, "pid": os.getpid()},
+        )
+
+        self._http_thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="pixel-loom-studio-http")
+        self._http_thread.start()
+        self._pump_thread = threading.Thread(target=self._pump_loop, daemon=True, name="pixel-loom-studio-pump")
+        self._pump_thread.start()
+
+    def _pump_loop(self):
+        while not self._stop_event.is_set() and not self.service.closing:
+            if self.bridge is not None:
+                with self.lock:
+                    self.bridge.pump(self.service.dispatch)
+            time.sleep(0.015)
+
+    def enriched_state(self) -> dict:
+        state = self.service.state()
+        doc = self.service.doc
+        cel_matrix = {
+            layer.id: [bool(cel.getbbox()) for cel in layer.cels]
+            for layer in doc.layers
+        }
+        cache_key = (doc.id, doc.revision)
+        if self._audit_cache["key"] != cache_key:
+            self._audit_cache = {"key": cache_key, "score": audit_pixel_art(doc)["score"]}
+        return {
+            **state,
+            "cel_matrix": cel_matrix,
+            "palettes_list": sorted(list_palettes().keys()),
+            "projects": self.service.projects.listing(self.service.path, page=0, limit=50),
+            "audit_score": self._audit_cache["score"],
+            "bridge_url": self.bridge.url if self.bridge else None,
+        }
+
+    def close(self):
+        with self.lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._stop_event.set()
+            try:
+                self.service.autosave()
+            except OSError:
+                pass
+            if self.bridge is not None:
+                self.bridge.close()
+        self.server.shutdown()
+        self.server.server_close()
+        try:
+            if self.studio_path.exists():
+                info = json.loads(self.studio_path.read_text(encoding="utf-8"))
+                if info.get("token") == self.studio_token:
+                    self.studio_path.unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError):
+            pass
+
+
+def main(project=None, port: int = 0, open_browser: bool = True):
+    prepare()
+    studio = StudioServer(project=project, port=port)
+
+    def stop(*_):
+        studio._stop_event.set()
+        studio.service.closing = True
+
+    try:
+        signal.signal(signal.SIGINT, stop)
+        signal.signal(signal.SIGTERM, stop)
+    except ValueError:
+        pass
+
+    if open_browser:
+        open_studio_window(studio.url, studio.runtime)
+
+    try:
+        while not studio._stop_event.is_set() and not studio.service.closing:
+            time.sleep(0.1)
+    finally:
+        studio.close()

@@ -10,19 +10,26 @@ from PIL import Image, ImageDraw, ImageTk
 from . import __version__
 from .model import Document, PixelError
 from .paths import WORKSPACE
+from .pixel_art import PALETTES, audit_pixel_art
 from .workflows import animation_plan
-from .quality import effective_policy, pending_feedback
-from .sheet_export import FORMAT_LABELS,check_sidecars,export_paths
+from .sheet_export import FORMAT_LABELS, check_sidecars, export_paths
 from .messages import user_error
 
-BG = "#10141b"
-PANEL = "#181e28"
-FIELD = "#242c39"
-EDGE = "#2d3746"
-FG = "#e6ebf3"
-MUTED = "#929fb3"
-ACCENT = "#a8bfff"
-GREEN = "#7edcc3"
+BG = "#0b0f17"
+PANEL = "#111723"
+FIELD = "#171f30"
+HOVER = "#212d45"
+ACTIVE_BG = "#1b3352"
+EDGE = "#243047"
+EDGE_BRIGHT = "#364a6e"
+FG = "#edf2fa"
+MUTED = "#8797b3"
+ACCENT = "#38bdf8"
+ACCENT_HOVER = "#67d2ff"
+ACCENT_FG = "#06131f"
+GREEN = "#34d399"
+AMBER = "#fbbf24"
+DANGER = "#f87171"
 FONT = ("Microsoft YaHei UI", 9)
 SMALL = ("Microsoft YaHei UI", 9)
 TOOL_INFO = {
@@ -37,9 +44,6 @@ TOOL_INFO = {
     "bezier": ("曲线", "Q", "放置 3 或 4 个控制点；Enter 完成。"),
     "select": ("选区", "S", "拖出矩形；Ctrl+C / X / V 复制、剪切、粘贴。"),
     "move": ("移动", "M", "拖动当前图层；有选区时只移动选中部分。"),
-    "feedback_lasso": ("套圈", "A", "可选：标记位置后截图并复制，原图不会改变。"),
-    "feedback_rect": ("框选", "", "可选：在截图上标出需要 AI 仔细观察的区域。"),
-    "feedback_ellipse": ("椭圆", "", "可选：圈出位置，再截图粘贴到 AI 对话框。"),
 }
 
 
@@ -87,6 +91,9 @@ def place_dialog(dialog, parent, width, height):
     x = max(0, min(parent.winfo_screenwidth()-width-20, parent.winfo_rootx()+(parent.winfo_width()-width)//2))
     y = max(0, min(parent.winfo_screenheight()-height-60, parent.winfo_rooty()+(parent.winfo_height()-height)//2))
     dialog.geometry(f"{width}x{height}+{x}+{y}")
+    dialog.update_idletasks()
+    dark_titlebar(dialog)
+    dialog.after(15, lambda: dark_titlebar(dialog) if dialog.winfo_exists() else None)
 
 
 def dark_titlebar(window):
@@ -128,8 +135,9 @@ class Tooltip:
             return
         self.window = tk.Toplevel(self.widget)
         self.window.overrideredirect(True)
-        self.window.geometry(f"+{self.widget.winfo_rootx()+12}+{self.widget.winfo_rooty()+self.widget.winfo_height()+5}")
-        tk.Label(self.window, text=self.text, bg="#354157", fg=FG, padx=10, pady=7, font=SMALL).pack()
+        self.window.configure(bg=EDGE_BRIGHT)
+        self.window.geometry(f"+{self.widget.winfo_rootx()+10}+{self.widget.winfo_rooty()+self.widget.winfo_height()+6}")
+        tk.Label(self.window, text=self.text, bg="#192234", fg=FG, padx=10, pady=6, font=SMALL, justify="left").pack(padx=1, pady=1)
 
     def hide(self, event=None):
         if self.job:
@@ -141,59 +149,57 @@ class Tooltip:
 
 
 def tool_icon(name):
-    image = Image.new("RGBA", (24, 24))
+    # 4x supersampled (80x80 -> 20x20 LANCZOS) for crisp modern studio icons
+    image = Image.new("RGBA", (80, 80))
     d = ImageDraw.Draw(image)
     ink = FG
-    if name.startswith("feedback_"):
-        if name == "feedback_rect":
-            d.rectangle((3,4,21,19),outline="#ffb887",width=2)
-        else:
-            d.ellipse((3,4,21,18),outline="#ffb887",width=2)
-            if name == "feedback_lasso":
-                d.line((7,17,5,21,10,22,12,19),fill="#ffb887",width=2)
-    elif name == "pen":
-        d.polygon([(5, 17), (7, 12), (17, 2), (21, 6), (11, 16)], outline=ink, width=2)
-        d.line((5, 17, 10, 16), fill=ink, width=2)
+    hi = ACCENT
+    w = 6
+    if name == "pen":
+        d.polygon([(16, 62), (22, 42), (56, 10), (68, 22), (34, 54)], outline=ink, width=w)
+        d.line((46, 20, 58, 32), fill=hi, width=w)
+        d.line((16, 62, 30, 56), fill=hi, width=w)
     elif name == "eraser":
-        d.polygon([(4, 14), (13, 4), (21, 11), (12, 21), (9, 21)], outline=ink, width=2)
-        d.line((8, 10, 16, 17), fill=ink, width=2)
-    elif name in ("rect", "select"):
-        if name == "select":
-            for n in (4, 10, 16):
-                d.line((n, 4, n + 3, 4), fill=ink, width=2)
-                d.line((n, 20, n + 3, 20), fill=ink, width=2)
-                d.line((4, n, 4, n + 3), fill=ink, width=2)
-                d.line((20, n, 20, n + 3), fill=ink, width=2)
-        else:
-            d.rectangle((4, 5, 20, 19), outline=ink, width=2)
+        d.polygon([(14, 48), (44, 16), (68, 38), (38, 68), (22, 68)], outline=ink, width=w)
+        d.line((28, 34, 52, 56), fill=hi, width=w)
+    elif name == "select":
+        for n in (14, 34, 54):
+            d.line((n, 14, n + 10, 14), fill=hi, width=w)
+            d.line((n, 66, n + 10, 66), fill=hi, width=w)
+            d.line((14, n, 14, n + 10), fill=hi, width=w)
+            d.line((66, n, 66, n + 10), fill=hi, width=w)
+    elif name == "rect":
+        d.rectangle((14, 18, 66, 62), outline=ink, width=w)
     elif name == "ellipse":
-        d.ellipse((3, 5, 21, 19), outline=ink, width=2)
+        d.ellipse((12, 18, 68, 62), outline=ink, width=w)
     elif name == "line":
-        d.line((4, 20, 20, 4), fill=ink, width=2)
-        for x, y in [(4, 20), (20, 4)]:
-            d.rectangle((x-2, y-2, x+2, y+2), fill=ink)
+        d.line((16, 64, 64, 16), fill=ink, width=w)
+        for x, y in [(16, 64), (64, 16)]:
+            d.ellipse((x - 7, y - 7, x + 7, y + 7), fill=hi)
     elif name == "polygon":
-        d.polygon([(4, 18), (8, 4), (20, 9), (17, 20)], outline=ink, width=2)
+        d.polygon([(14, 60), (26, 16), (66, 30), (54, 64)], outline=ink, width=w)
+        for x, y in [(26, 16), (66, 30)]:
+            d.ellipse((x - 5, y - 5, x + 5, y + 5), fill=hi)
     elif name == "bezier":
-        d.arc((3, 3, 20, 22), 190, 345, fill=ink, width=2)
-        d.line((4, 16, 9, 4, 20, 16), fill=MUTED)
-        for x, y in [(4, 16), (9, 4), (20, 16)]:
-            d.rectangle((x-1, y-1, x+1, y+1), fill=ink)
+        d.arc((12, 14, 68, 76), 190, 350, fill=ink, width=w)
+        d.line((16, 56, 32, 16, 64, 56), fill=MUTED, width=3)
+        for x, y in [(16, 56), (32, 16), (64, 56)]:
+            d.ellipse((x - 5, y - 5, x + 5, y + 5), fill=hi)
     elif name == "picker":
-        d.line((6, 18, 17, 7), fill=ink, width=4)
-        d.line((13, 4, 21, 12), fill=ink, width=2)
-        d.line((4, 21, 7, 18), fill=ink, width=2)
+        d.line((22, 58, 56, 24), fill=ink, width=10)
+        d.line((44, 14, 66, 36), fill=ink, width=w)
+        d.line((14, 66, 24, 56), fill=hi, width=w)
     elif name == "fill":
-        d.polygon([(4, 11), (12, 3), (20, 11), (12, 19)], outline=ink, width=2)
-        d.line((4, 11, 20, 11), fill=ink, width=2)
-        d.ellipse((19, 16, 22, 21), fill=ACCENT)
+        d.polygon([(14, 38), (40, 12), (62, 34), (36, 60)], outline=ink, width=w)
+        d.line((14, 38, 62, 38), fill=ink, width=4)
+        d.ellipse((56, 50, 70, 68), fill=hi)
     else:
-        d.line((3, 12, 21, 12), fill=ink, width=2)
-        d.line((12, 3, 12, 21), fill=ink, width=2)
-        for points in [[(3, 12), (7, 8), (7, 16)], [(21, 12), (17, 8), (17, 16)],
-                       [(12, 3), (8, 7), (16, 7)], [(12, 21), (8, 17), (16, 17)]]:
-            d.polygon(points, fill=ink)
-    return ImageTk.PhotoImage(image)
+        d.line((10, 40, 70, 40), fill=ink, width=w)
+        d.line((40, 10, 40, 70), fill=ink, width=w)
+        for points in [[(8, 40), (22, 28), (22, 52)], [(72, 40), (58, 28), (58, 52)],
+                       [(40, 8), (28, 22), (52, 22)], [(40, 72), (28, 58), (52, 58)]]:
+            d.polygon(points, fill=hi)
+    return ImageTk.PhotoImage(image.resize((20, 20), Image.Resampling.LANCZOS))
 
 
 def contact_preview(doc, frames, columns=4):
@@ -215,26 +221,27 @@ def contact_preview(doc, frames, columns=4):
 class DesktopUI:
     def _check(self, parent, text, variable, command=None):
         return tk.Checkbutton(parent, text=text, variable=variable, command=command, bg=parent.cget("bg"),
-                              fg=MUTED, selectcolor=FIELD, activebackground=PANEL, activeforeground=FG,
+                              fg=MUTED, selectcolor="#0c111b", activebackground=parent.cget("bg"), activeforeground=FG,
                               bd=0, padx=3, cursor="hand2", font=SMALL)
 
     def _entry(self, parent, variable, width=7):
-        return tk.Entry(parent, textvariable=variable, width=width, bg=BG, fg=FG, insertbackground=ACCENT,
+        return tk.Entry(parent, textvariable=variable, width=width, bg="#0c111b", fg=FG, insertbackground=ACCENT,
                         relief="flat", highlightthickness=1, highlightbackground=EDGE, highlightcolor=ACCENT)
 
     def _option(self, parent, variable, choices, command=None):
         widget = tk.OptionMenu(parent, variable, *choices, command=command)
-        widget.config(bg=FIELD, fg=FG, activebackground=EDGE, activeforeground=FG, highlightthickness=0,
-                      relief="flat", bd=0, font=SMALL)
-        widget["menu"].config(bg=FIELD, fg=FG, activebackground=EDGE, activeforeground=FG, font=SMALL)
+        widget.config(bg=FIELD, fg=FG, activebackground=HOVER, activeforeground=FG, highlightthickness=1,
+                      highlightbackground=EDGE, relief="flat", bd=0, padx=8, pady=4, font=SMALL, cursor="hand2")
+        widget["menu"].config(bg=FIELD, fg=FG, activebackground=ACTIVE_BG, activeforeground=ACCENT, bd=0, font=SMALL)
         return widget
 
     def _section(self, parent, title, subtitle=None):
         frame = tk.Frame(parent, bg=PANEL)
-        frame.pack(fill="x", pady=(14, 6))
-        self.label(frame, title, font=("Microsoft YaHei UI", 9, "bold")).pack(side="left")
+        frame.pack(fill="x", pady=(12, 6))
+        self.label(frame, title, FG, ("Microsoft YaHei UI", 9, "bold")).pack(side="left")
         if subtitle:
             self.label(frame, subtitle, MUTED, ("Segoe UI", 8)).pack(side="right")
+        tk.Frame(parent, bg=EDGE, height=1).pack(fill="x", pady=(0, 8))
         return frame
 
     def _scroll_panel(self, parent):
@@ -271,27 +278,28 @@ class DesktopUI:
         style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure("TNotebook", background=PANEL, borderwidth=0, tabmargins=0,
-                        bordercolor=PANEL,lightcolor=PANEL,darkcolor=PANEL)
-        style.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(16, 8), font=SMALL,
-                        borderwidth=0,bordercolor=PANEL,lightcolor=PANEL,darkcolor=PANEL,focuscolor=FIELD)
+                        bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL)
+        style.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 9), font=SMALL,
+                        borderwidth=0, bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, focuscolor=FIELD)
         style.map("TNotebook.Tab", background=[("selected", FIELD)], foreground=[("selected", ACCENT)])
-        self._tab_surfaces=[]
-        for background,line in ((PANEL,EDGE),(FIELD,ACCENT)):
-            surface=tk.PhotoImage(master=self.root,width=4,height=4)
-            surface.put(background,to=(0,0,4,4));surface.put(line,to=(0,3,4,4))
+        self._tab_surfaces = []
+        for background, line in ((PANEL, EDGE), (FIELD, ACCENT)):
+            surface = tk.PhotoImage(master=self.root, width=4, height=4)
+            surface.put(background, to=(0, 0, 4, 4))
+            surface.put(line, to=(0, 3, 4, 4))
             self._tab_surfaces.append(surface)
-        style.element_create("LoomNotebook.tab","image",self._tab_surfaces[0],
-                             ("selected",self._tab_surfaces[1]),border=(0,0,0,1),sticky="nsew")
-        style.layout("TNotebook.Tab",[("LoomNotebook.tab",{"sticky":"nsew","children":[
-            ("Notebook.padding",{"sticky":"nsew","children":[("Notebook.label",{"sticky":"nsew"})]})]})])
-        for orientation in ("Vertical","Horizontal"):
-            name=orientation+".TScrollbar"
-            element=orientation+".Scrollbar."
-            style.layout(name,[(element+"trough",{"sticky":"nswe","children":[
-                (element+"thumb",{"expand":"1","sticky":"nswe"})]})])
-            style.configure(name,background=EDGE,troughcolor=PANEL,bordercolor=PANEL,lightcolor=EDGE,
-                            darkcolor=EDGE,arrowcolor=MUTED,width=9,borderwidth=0,gripcount=0)
-            style.map(name,background=[("active","#46566c"),("pressed","#566d89")])
+        style.element_create("LoomNotebook.tab", "image", self._tab_surfaces[0],
+                             ("selected", self._tab_surfaces[1]), border=(0, 0, 0, 2), sticky="nsew")
+        style.layout("TNotebook.Tab", [("LoomNotebook.tab", {"sticky": "nsew", "children": [
+            ("Notebook.padding", {"sticky": "nsew", "children": [("Notebook.label", {"sticky": "nsew"})]})]})])
+        for orientation in ("Vertical", "Horizontal"):
+            name = orientation + ".TScrollbar"
+            element = orientation + ".Scrollbar."
+            style.layout(name, [(element + "trough", {"sticky": "nswe", "children": [
+                (element + "thumb", {"expand": "1", "sticky": "nswe"})]})])
+            style.configure(name, background=EDGE, troughcolor=BG, bordercolor=BG, lightcolor=EDGE,
+                            darkcolor=EDGE, arrowcolor=MUTED, width=8, borderwidth=0, gripcount=0)
+            style.map(name, background=[("active", EDGE_BRIGHT), ("pressed", ACCENT)])
         self.symmetry_var = tk.StringVar(value="关闭对称")
         self.duration_var = tk.IntVar(value=100)
         self.opacity_var = tk.IntVar(value=255)
@@ -299,127 +307,134 @@ class DesktopUI:
         self._palette_signature = None
         self._frame_signature = None
         self.frame_buttons = []
-        top = tk.Frame(self.root, bg=PANEL, padx=16, pady=9)
+
+        # --- Top Studio Header Bar ---
+        top = tk.Frame(self.root, bg=PANEL, padx=14, pady=8)
         self.header = self.workflow_bar = top
         top.pack(fill="x")
-        logo = tk.Canvas(top, width=24, height=24, bg=PANEL, highlightthickness=0)
-        logo.pack(side="left", padx=(0, 10))
-        for x, y, color in [(0, 0, ACCENT), (11, 0, GREEN), (0, 11, "#718aba"), (11, 11, ACCENT)]:
-            logo.create_rectangle(x+1, y+1, x+9, y+9, fill=color, outline="")
-        self.label(top, "PIXEL LOOM", font=("Segoe UI", 12, "bold")).pack(side="left")
-        self.label(top, __version__, MUTED, ("Segoe UI", 8)).pack(side="left", padx=(9, 18))
-        file_button=tk.Menubutton(top,text="文件 ▾",bg=PANEL,fg=FG,activebackground=FIELD,
-                                  activeforeground=FG,relief="flat",font=SMALL,padx=8,pady=6)
-        file_menu=tk.Menu(file_button,tearoff=False,bg=FIELD,fg=FG)
-        for text,callback in [("新建工程",self.new_dialog),("打开工程 / PNG",self.open_dialog),
-                              ("导入普通图片",self.reference_dialog),("保存工程  Ctrl+S",self.save),
-                              ("另存为",self.save_as),("导出图片 / 动画",self.export_dialog)]:
-            file_menu.add_command(label=text,command=callback)
+        logo = tk.Canvas(top, width=22, height=22, bg=PANEL, highlightthickness=0)
+        logo.pack(side="left", padx=(0, 9))
+        for x, y, color in [(1, 1, ACCENT), (11, 1, GREEN), (1, 11, "#818cf8"), (11, 11, AMBER)]:
+            logo.create_rectangle(x, y, x + 8, y + 8, fill=color, outline="")
+        self.label(top, "PIXEL LOOM", FG, ("Segoe UI", 11, "bold")).pack(side="left")
+        ver_badge = tk.Label(top, text=f"v{__version__}", bg=FIELD, fg=MUTED, font=("Segoe UI", 8),
+                             padx=6, pady=2, highlightthickness=1, highlightbackground=EDGE)
+        ver_badge.pack(side="left", padx=(8, 14))
+
+        menu_opts = dict(bg=PANEL, fg=FG, activebackground=FIELD, activeforeground=ACCENT,
+                         relief="flat", bd=0, font=SMALL, padx=8, pady=5, cursor="hand2")
+        file_button = tk.Menubutton(top, text="文件 ▾", **menu_opts)
+        file_menu = tk.Menu(file_button, tearoff=False, bg=FIELD, fg=FG, activebackground=ACTIVE_BG, activeforeground=ACCENT, bd=0)
+        for text, callback in [("新建工程  Ctrl+N", self.new_dialog), ("打开工程 / PNG  Ctrl+O", self.open_dialog),
+                               ("导入普通图片", self.reference_dialog), ("保存工程  Ctrl+S", self.save),
+                               ("另存为  Ctrl+Shift+S", self.save_as), ("导出素材 / 动图", self.export_dialog)]:
+            file_menu.add_command(label=text, command=callback)
         file_button.config(menu=file_menu)
-        file_button.pack(side="left",padx=(0,8))
-        shelf_menu=tk.Menubutton(top,text='项目 ▾',bg=PANEL,fg=FG,font=SMALL,relief='flat',padx=8,pady=6,
-                                activebackground=FIELD,activeforeground=FG)
-        self.project_menu=tk.Menu(shelf_menu,tearoff=False,bg=FIELD,fg=FG)
+        file_button.pack(side="left", padx=(0, 4))
+
+        shelf_menu = tk.Menubutton(top, text="项目 ▾", **menu_opts)
+        self.project_menu = tk.Menu(shelf_menu, tearoff=False, bg=FIELD, fg=FG, activebackground=ACTIVE_BG, activeforeground=ACCENT, bd=0)
         shelf_menu.config(menu=self.project_menu)
-        shelf_menu.pack(side='left')
-        workflow=tk.Frame(top,bg=BG,padx=3,pady=3)
-        workflow.pack(side='left',padx=18)
-        self.mode_buttons={}
-        for mode,title in [("preview","预览"),("feedback","截图反馈"),("manual","手动修改")]:
-            b=self.button(workflow,title,lambda m=mode:self.set_workspace_mode(m),font=SMALL,
-                          pady=4,padx=11,bg=BG,fg=MUTED)
-            b.pack(side="left",padx=1)
-            self.mode_buttons[mode]=b
+        shelf_menu.pack(side="left")
+
+        workflow = tk.Frame(top, bg=BG, padx=3, pady=3, highlightthickness=1, highlightbackground=EDGE)
+        workflow.pack(side="left", padx=14)
+        self.mode_buttons = {}
+        for mode, title in [("preview", "预览"), ("manual", "手动绘画")]:
+            b = self.button(workflow, title, lambda m=mode: self.set_workspace_mode(m), font=SMALL,
+                            pady=3, padx=12, bg=BG, fg=MUTED, highlightthickness=0, hover=False)
+            b.pack(side="left", padx=1)
+            self.mode_buttons[mode] = b
+
         for text, callback, accent in [("导出", self.export_dialog, True), ("保存", self.save, False),
-                                      ("导入参考", self.reference_dialog, False)]:
-            self.button(top, text, callback, accent, pady=6).pack(side="right", padx=3)
-        more=tk.Menubutton(top,text="更多 ▾",bg=PANEL,fg=MUTED,activebackground=FIELD,activeforeground=FG,
-                           relief="flat",font=SMALL,padx=10,pady=6)
-        more_menu=tk.Menu(more,tearoff=False,bg=FIELD,fg=FG)
-        for text,callback in [("检查成品",self.quality_dialog),("动画总览",self.overview_dialog),
-                              ("法线与光照预览",self.material_dialog),
-                              ("存储管理",self.storage_dialog),
-                              ("AI 工作流与进度",self.workflow_dialog),
-                              ("检查更新",self.show_updates),
-                              ("使用说明与支持作者",self.show_welcome),
-                              ("MCP 首次接入配置",self.connection_dialog),("协作记录",self.activity_dialog),
-                              ("旧版问题记录",lambda:self.feedback_panel.history()),
-                              ("给 AI 的截图说明",lambda:self.feedback_panel.guide()),
-                              ("搜索全部命令  Ctrl+K",self.command_palette),
-                              ("使用指南与恢复",self.help_dialog)]:
-            more_menu.add_command(label=text,command=callback)
+                                       ("导入参考", self.reference_dialog, False)]:
+            self.button(top, text, callback, accent, pady=5, padx=11).pack(side="right", padx=3)
+
+        more = tk.Menubutton(top, text="更多 ▾", bg=PANEL, fg=MUTED, activebackground=FIELD, activeforeground=FG,
+                             relief="flat", bd=0, font=SMALL, padx=8, pady=5, cursor="hand2")
+        more_menu = tk.Menu(more, tearoff=False, bg=FIELD, fg=FG, activebackground=ACTIVE_BG, activeforeground=ACCENT, bd=0)
+        for text, callback in [("像素质量体检", self.audit_dialog), ("动画总览", self.overview_dialog),
+                               ("MCP 首次接入配置", self.connection_dialog), ("协作记录", self.activity_dialog),
+                               ("搜索全部命令  Ctrl+K", self.command_palette), ("使用指南与恢复", self.help_dialog)]:
+            more_menu.add_command(label=text, command=callback)
         more.config(menu=more_menu)
-        more.pack(side="right",padx=5)
-        shelf=tk.Frame(self.root,bg=BG,padx=14,pady=6)
+        more.pack(side="right", padx=4)
+        tk.Frame(self.root, bg=EDGE, height=1).pack(fill="x")
+
+        # --- Project Tab Shelf ---
+        shelf = tk.Frame(self.root, bg=BG, padx=12, pady=5)
         self.project_shelf = shelf
         shelf.pack(fill="x")
-        self.project_scroll_left=self.button(shelf,'‹',lambda:self.scroll_projects(-1),font=SMALL,padx=8,pady=5)
-        self.project_scroll_left.pack(side='left',padx=(0,4))
-        self.project_all_button=self.button(shelf,'全部项目',self.manage_projects_dialog,font=SMALL,pady=5)
-        self.project_all_button.pack(side='right',padx=(6,0))
-        self.project_scroll_right=self.button(shelf,'›',lambda:self.scroll_projects(1),font=SMALL,padx=8,pady=5)
-        self.project_scroll_right.pack(side='right',padx=(4,0))
-        self.project_tabs_view=tk.Frame(shelf,bg=BG)
-        self.project_tabs_view.pack(side='left',fill='x',expand=True)
-        self.project_tabs_canvas=tk.Canvas(self.project_tabs_view,bg=BG,height=30,highlightthickness=0,xscrollincrement=1)
-        self.project_tabs_canvas.pack(fill='x',expand=True)
-        self.project_scrollbar=ttk.Scrollbar(self.project_tabs_view,orient='horizontal',
-            command=self.project_tabs_canvas.xview)
+        self.project_scroll_left = self.button(shelf, "‹", lambda: self.scroll_projects(-1), font=SMALL, padx=7, pady=3)
+        self.project_scroll_left.pack(side="left", padx=(0, 4))
+        self.project_all_button = self.button(shelf, "全部项目", self.manage_projects_dialog, font=SMALL, padx=9, pady=3)
+        self.project_all_button.pack(side="right", padx=(6, 0))
+        self.project_scroll_right = self.button(shelf, "›", lambda: self.scroll_projects(1), font=SMALL, padx=7, pady=3)
+        self.project_scroll_right.pack(side="right", padx=(4, 0))
+        self.project_tabs_view = tk.Frame(shelf, bg=BG)
+        self.project_tabs_view.pack(side="left", fill="x", expand=True)
+        self.project_tabs_canvas = tk.Canvas(self.project_tabs_view, bg=BG, height=30, highlightthickness=0, xscrollincrement=1)
+        self.project_tabs_canvas.pack(fill="x", expand=True)
+        self.project_scrollbar = ttk.Scrollbar(self.project_tabs_view, orient="horizontal",
+                                               command=self.project_tabs_canvas.xview)
         self.project_tabs_canvas.config(xscrollcommand=self.project_scroll_changed)
-        self.project_tabs=tk.Frame(self.project_tabs_canvas,bg=BG)
-        self.project_tabs_canvas.create_window((0,0),window=self.project_tabs,anchor="nw")
-        self.project_tab_buttons={}
-        self.project_active_id=None
-        for widget in (self.project_tabs_canvas,self.project_tabs):
+        self.project_tabs = tk.Frame(self.project_tabs_canvas, bg=BG)
+        self.project_tabs_canvas.create_window((0, 0), window=self.project_tabs, anchor="nw")
+        self.project_tab_buttons = {}
+        self.project_active_id = None
+        for widget in (self.project_tabs_canvas, self.project_tabs):
             self.bind_project_scroll(widget)
-        self.project_tabs_canvas.bind('<Configure>',self.project_view_resized)
-        Tooltip(self.project_scroll_left,'向前查看项目')
-        Tooltip(self.project_scroll_right,'向后查看项目')
-        Tooltip(self.project_all_button,'打开完整项目列表，可滚动查看和切换全部项目。')
-        self.project_tabs_signature=None
+        self.project_tabs_canvas.bind("<Configure>", self.project_view_resized)
+        Tooltip(self.project_scroll_left, "向前查看项目")
+        Tooltip(self.project_scroll_right, "向后查看项目")
+        Tooltip(self.project_all_button, "打开完整项目列表，可滚动查看和切换全部项目。")
+        self.project_tabs_signature = None
 
-        # Pack the footer and timeline first: the canvas gets the remaining height.
-        footer = tk.Frame(self.root, bg=BG, padx=16, pady=5)
+        # --- Bottom Status Footer & Vertical Split ---
+        footer = tk.Frame(self.root, bg=PANEL, padx=14, pady=5)
         footer.pack(side="bottom", fill="x")
+        tk.Frame(self.root, bg=EDGE, height=1).pack(side="bottom", fill="x")
         self.status_label = self.label(footer, "就绪 · 所有绘画操作均可撤销", MUTED, SMALL)
         self.status_label.pack(side="left")
         self.coordinates_label = self.label(footer, "", MUTED, ("Consolas", 9))
         self.coordinates_label.pack(side="right")
-        self.main_panes = tk.PanedWindow(self.root, orient="vertical", bg=EDGE, bd=0,
+
+        self.main_panes = tk.PanedWindow(self.root, orient="vertical", bg=BG, bd=0,
                                          sashwidth=5, sashrelief="flat", opaqueresize=True)
-        self.main_panes.pack(fill="both", expand=True, padx=12, pady=(2, 0))
-        timeline = tk.Frame(self.main_panes, bg=PANEL, padx=12, pady=6)
+        self.main_panes.pack(fill="both", expand=True, padx=10, pady=(2, 4))
+
+        timeline = tk.Frame(self.main_panes, bg=PANEL, padx=12, pady=6, highlightthickness=1, highlightbackground=EDGE)
         self.timeline = timeline
         row = tk.Frame(timeline, bg=PANEL)
         row.pack(fill="x")
-        self.label(row, "时间轴", font=("Microsoft YaHei UI", 9, "bold")).pack(side="left", padx=(0, 12))
-        self.play_button = self.button(row, "▶ 播放", self.toggle_play, True, pady=4)
-        self.play_button.pack(side="left", padx=3)
-        stop=self.button(row, "■", self.stop_animation, pady=4, padx=7)
+        self.label(row, "时间轴", FG, ("Microsoft YaHei UI", 9, "bold")).pack(side="left", padx=(0, 10))
+        self.play_button = self.button(row, "▶ 播放", self.toggle_play, True, pady=3, padx=10, hover=False)
+        self.play_button.pack(side="left", padx=2)
+        stop = self.button(row, "■", self.stop_animation, pady=3, padx=7)
         stop.pack(side="left", padx=3)
-        Tooltip(stop,"停止播放，回到第一帧")
+        Tooltip(stop, "停止播放，回到第一帧")
         self.speed_menu = self._option(row, self.playback_speed,
-                                      ["0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×"],
-                                      command=self.set_playback_speed)
-        self.speed_menu.pack(side="left", padx=(0, 7))
-        self._entry(row,self.duration_var,5).pack(side="left",padx=(6,3),ipady=3)
-        self.label(row,"ms",MUTED,SMALL).pack(side="left")
-        duration_button=self.button(row,"应用",self.apply_duration,pady=4,padx=7,font=SMALL)
-        duration_button.pack(side="left",padx=(4,10))
-        Tooltip(duration_button,"设置当前帧时长；批量修改可用右侧“操作”")
+                                       ["0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×"],
+                                       command=self.set_playback_speed)
+        self.speed_menu.pack(side="left", padx=(2, 6))
+        self._entry(row, self.duration_var, 5).pack(side="left", padx=(4, 3), ipady=3)
+        self.label(row, "ms", MUTED, SMALL).pack(side="left")
+        duration_button = self.button(row, "应用", self.apply_duration, pady=3, padx=8, font=SMALL)
+        duration_button.pack(side="left", padx=(4, 10))
+        Tooltip(duration_button, "设置当前帧时长；批量修改可用右侧“操作”")
         for text, callback in [("+ 帧", lambda: self.apply([{"op": "frame_add"}], "复制动画帧")),
                                ("动画设置", self.tags_dialog), ("逐帧总览", self.overview_dialog)]:
-            self.button(row, text, callback, pady=4, padx=8).pack(side="left", padx=3)
+            self.button(row, text, callback, pady=3, padx=8).pack(side="left", padx=2)
         self.tag_menu = self._option(row, self.tag_var, ["全部帧"])
         self.tag_menu.pack(side="left", padx=6)
-        self.frame_info = self.label(row, "", MUTED, SMALL)
+        self.frame_info = self.label(row, "", ACCENT, ("Consolas", 9))
         self.frame_info.pack(side="right")
-        self.timing_hint = self.label(row,"",MUTED,("Segoe UI",8))
-        self.timing_hint.pack(side="right",padx=12)
+        self.timing_hint = self.label(row, "", MUTED, ("Segoe UI", 8))
+        self.timing_hint.pack(side="right", padx=10)
         self.frame_canvas = tk.Canvas(timeline, bg=PANEL, height=84, highlightthickness=0, xscrollincrement=1)
-        self.frame_canvas.pack(fill="both", expand=True, pady=(5, 0))
+        self.frame_canvas.pack(fill="both", expand=True, pady=(6, 0))
         scroll = ttk.Scrollbar(timeline, orient="horizontal", command=self.frame_canvas.xview)
-        scroll.pack(fill="x")
+        scroll.pack(fill="x", pady=(2, 0))
         self.frame_canvas.config(xscrollcommand=scroll.set)
         self.frames_widget = tk.Frame(self.frame_canvas, bg=PANEL)
         self.frame_canvas.create_window((0, 0), window=self.frames_widget, anchor="nw")
@@ -428,15 +443,17 @@ class DesktopUI:
         self.frame_canvas.bind("<Configure>", self.frame_view_resized)
 
         workspace = tk.Frame(self.main_panes, bg=BG)
-        self.workspace=workspace
+        self.workspace = workspace
         self.main_panes.add(workspace, minsize=200, stretch="always")
-        self.main_panes.add(timeline, minsize=105, height=self.layout_size("timeline_height", 145, 105, 350), stretch="never")
+        self.main_panes.add(timeline, minsize=108, height=self.layout_size("timeline_height", 148, 108, 350), stretch="never")
         self.main_panes.bind("<ButtonRelease-1>", self.save_ui_layout)
-        rail = tk.Frame(workspace, bg=PANEL, padx=6, pady=8)
-        self.tool_rail=rail
+
+        # --- Left Tool Rail ---
+        rail = tk.Frame(workspace, bg=PANEL, padx=6, pady=8, highlightthickness=1, highlightbackground=EDGE)
+        self.tool_rail = rail
         rail.pack(side="left", fill="y", padx=(0, 8))
-        self.rail_title=self.label(rail, "工具", MUTED, ("Microsoft YaHei UI",8))
-        self.rail_title.pack(pady=(0, 8))
+        self.rail_title = self.label(rail, "工具", MUTED, ("Microsoft YaHei UI", 8))
+        self.rail_title.pack(pady=(0, 6))
         grid = tk.Frame(rail, bg=PANEL)
         grid.pack()
         self.tool_buttons, self.tool_icons = {}, {}
@@ -444,47 +461,56 @@ class DesktopUI:
             icon = tool_icon(tool)
             self.tool_icons[tool] = icon
             button = self.button(grid, name, lambda t=tool: self.choose_tool(t),
-                                 image=icon, compound="top", width=38, height=40, padx=3, pady=3,
-                                 font=("Microsoft YaHei UI", 8),bg=PANEL)
-            button.grid(row=index//2, column=index%2, padx=2, pady=3)
+                                 image=icon, compound="top", width=40, height=40, padx=2, pady=3,
+                                 font=("Microsoft YaHei UI", 8), bg=PANEL, highlightthickness=1,
+                                 highlightbackground=PANEL, hover=False)
+            button.grid(row=index // 2, column=index % 2, padx=2, pady=2)
             Tooltip(button, f"{name}  [{key}]\n{hint}")
             self.tool_buttons[tool] = button
-        self.tool_more=tk.Menubutton(rail,text="更多 ▾",bg=FIELD,fg=FG,activebackground=EDGE,
-                                    activeforeground=FG,font=SMALL,relief="flat",pady=7)
-        tool_menu=tk.Menu(self.tool_more,tearoff=False,bg=FIELD,fg=FG)
-        for name in ("line","rect","ellipse","polygon","bezier"):
-            title,key,_=TOOL_INFO[name]
-            tool_menu.add_command(label=f"{title}  {key}",command=lambda t=name:self.choose_tool(t))
+        self.tool_more = tk.Menubutton(rail, text="更多 ▾", bg=FIELD, fg=FG, activebackground=HOVER,
+                                       activeforeground=ACCENT, font=SMALL, relief="flat", bd=0,
+                                       highlightthickness=1, highlightbackground=EDGE, pady=6, cursor="hand2")
+        tool_menu = tk.Menu(self.tool_more, tearoff=False, bg=FIELD, fg=FG, activebackground=ACTIVE_BG, activeforeground=ACCENT, bd=0)
+        for name in ("line", "rect", "ellipse", "polygon", "bezier"):
+            title, key, _ = TOOL_INFO[name]
+            tool_menu.add_command(label=f"{title}  {key}", command=lambda t=name: self.choose_tool(t))
         tool_menu.add_separator()
-        for text,callback in [("水平翻转",self.flip_selection),("旋转90°",self.rotate_selection),
-                              ("描边预览",lambda:self.automation_dialog("outline"))]:
-            tool_menu.add_command(label=text,command=callback)
+        for text, callback in [("水平翻转", self.flip_selection), ("旋转90°", self.rotate_selection),
+                               ("描边预览", lambda: self.automation_dialog("outline"))]:
+            tool_menu.add_command(label=text, command=callback)
         self.tool_more.config(menu=tool_menu)
-        self.tool_more.pack(fill="x",pady=6)
-        self.button(rail, "使用指南", self.help_dialog, font=SMALL).pack(side="bottom", fill="x", pady=(10, 0))
+        self.tool_more.pack(fill="x", pady=6)
+        self.button(rail, "使用指南", self.help_dialog, font=SMALL, pady=4).pack(side="bottom", fill="x", pady=(8, 0))
 
-        self.editor_panes = tk.PanedWindow(workspace, orient="horizontal", bg=EDGE, bd=0,
+        self.editor_panes = tk.PanedWindow(workspace, orient="horizontal", bg=BG, bd=0,
                                            sashwidth=6, sashrelief="flat", opaqueresize=True)
         self.editor_panes.pack(side="left", fill="both", expand=True)
         self.editor_panes.bind("<ButtonRelease-1>", self.save_ui_layout)
-        dock = tk.Frame(self.editor_panes, bg=PANEL, width=310)
-        self.editor_dock=dock
+
+        # --- Right Inspector Dock ---
+        dock = tk.Frame(self.editor_panes, bg=PANEL, width=320, highlightthickness=1, highlightbackground=EDGE)
+        self.editor_dock = dock
         dock.pack_propagate(False)
         preview = tk.Frame(dock, bg=PANEL, padx=12, pady=8)
-        self.navigator_panel=preview
+        self.navigator_panel = preview
         preview.pack(fill="x")
-        self.label(preview, "缩略预览", MUTED, ("Microsoft YaHei UI", 8)).pack(anchor="w")
-        self.preview_widget = tk.Label(preview, bg=BG, height=0, cursor="hand2")
-        self.preview_widget.pack(fill="x", pady=(5, 3))
+        nav_head = tk.Frame(preview, bg=PANEL)
+        nav_head.pack(fill="x")
+        self.label(nav_head, "缩略预览", MUTED, ("Microsoft YaHei UI", 8)).pack(side="left")
+        self.preview_info = self.label(nav_head, "", MUTED, ("Consolas", 8))
+        self.preview_info.pack(side="right")
+        preview_well = tk.Frame(preview, bg="#0b0f17", highlightthickness=1, highlightbackground=EDGE, padx=4, pady=4)
+        preview_well.pack(fill="x", pady=(5, 2))
+        self.preview_widget = tk.Label(preview_well, bg="#0b0f17", height=0, cursor="hand2")
+        self.preview_widget.pack(fill="x")
         self.preview_widget.bind("<Button-1>", lambda e: self.fit())
         Tooltip(self.preview_widget, "单击适应窗口；动画播放时同步预览")
-        self.preview_info = self.label(preview, "", MUTED, SMALL)
-        self.preview_info.pack(anchor="w")
+
         notebook = ttk.Notebook(dock)
-        self.control_notebook=notebook
-        notebook.pack(fill="both", expand=True)
-        layers = tk.Frame(notebook,bg=PANEL,padx=12,pady=10)
-        notebook.add(layers,text="图层")
+        self.control_notebook = notebook
+        notebook.pack(fill="both", expand=True, pady=(2, 0))
+        layers = tk.Frame(notebook, bg=PANEL, padx=12, pady=10)
+        notebook.add(layers, text="图层")
         self.layers_page = layers
         panels = []
         for title in ("调色", "操作"):
@@ -493,28 +519,47 @@ class DesktopUI:
             panels.append(self._scroll_panel(frame))
         props, automate = panels
         self.palette_page = notebook.tabs()[1]
-        self.manual_tab=notebook.tabs()[0]
-        self._section(props, "调色板")
+        self.manual_tab = notebook.tabs()[0]
+
+        # Palette tab (note: self.palette_frame stays direct child of props for scroll wheel tests)
+        self._section(props, "调色板", "无锁自由配")
+        pal_head = tk.Frame(props, bg=FIELD, padx=8, pady=6, highlightthickness=1, highlightbackground=EDGE)
+        pal_head.pack(fill="x", pady=(0, 8))
+        self.palette_swatch_preview = tk.Frame(pal_head, width=22, height=22, bg=ACCENT,
+                                               highlightthickness=1, highlightbackground=FG)
+        self.palette_swatch_preview.pack(side="left", padx=(0, 8))
+        self.palette_swatch_preview.pack_propagate(False)
+        self.color_label = self.label(pal_head, "", FG, ("Consolas", 8))
+        self.color_label.pack(side="left", fill="x", expand=True)
+
+        preset_row = tk.Frame(props, bg=PANEL)
+        preset_row.pack(fill="x", pady=(0, 8))
+        self.label(preset_row, "预设", MUTED, SMALL).pack(side="left", padx=(0, 6))
+        self._option(preset_row, self.preset_var, list(PALETTES.keys())).pack(side="left", fill="x", expand=True)
+        self.button(preset_row, "加载", self.load_palette_preset, font=SMALL, padx=8, pady=3).pack(side="left", padx=(6, 0))
+
         self.palette_frame = tk.Frame(props, bg=PANEL)
         self.palette_frame.pack(fill="x")
-        self.color_label = self.label(props, "", MUTED, ("Consolas", 8))
-        self.color_label.pack(anchor="w", pady=7)
-        self.palette_constraint = tk.BooleanVar(value=True)
-        self._check(props, "仅使用调色板颜色", self.palette_constraint,
-                    lambda: self.apply([{"op": "palette_lock", "enabled": self.palette_constraint.get()}], "设置颜色约束")).pack(anchor="w")
-        self.button(props, "+ 添加颜色", self.add_color, font=SMALL, pady=4).pack(anchor="w")
-        layer_head=tk.Frame(layers,bg=PANEL)
-        layer_head.pack(fill="x",pady=(0,6))
-        self.layer_count_label=self.label(layer_head,"图层",MUTED,("Microsoft YaHei UI",8))
+        pal_actions = tk.Frame(props, bg=PANEL)
+        pal_actions.pack(fill="x", pady=(10, 4))
+        self.button(pal_actions, "+ 添加颜色", self.add_color, font=SMALL, pady=4, padx=10).pack(side="left")
+        self.palette_constraint = tk.BooleanVar(value=False)
+        self._check(props, "仅使用调色板颜色（严控模式）", self.palette_constraint,
+                    lambda: self.apply([{"op": "palette_lock", "enabled": self.palette_constraint.get()}], "设置颜色约束")).pack(anchor="w", pady=(6, 0))
+
+        # Layers tab
+        layer_head = tk.Frame(layers, bg=PANEL)
+        layer_head.pack(fill="x", pady=(0, 6))
+        self.layer_count_label = self.label(layer_head, "图层", FG, ("Microsoft YaHei UI", 9, "bold"))
         self.layer_count_label.pack(side="left")
-        self.label(layer_head,"右键更多操作",MUTED,("Microsoft YaHei UI",8)).pack(side="right")
-        layer_footer=tk.Frame(layers,bg=PANEL)
-        layer_footer.pack(side="bottom",fill="x",pady=(8,0))
+        self.label(layer_head, "右键更多操作", MUTED, ("Microsoft YaHei UI", 8)).pack(side="right")
+        layer_footer = tk.Frame(layers, bg=PANEL)
+        layer_footer.pack(side="bottom", fill="x", pady=(8, 0))
         layer_list, self.layers_widget = scrollable_widget(
-            layers, tk.Listbox, horizontal=True, bg=PANEL, fg=FG, selectbackground="#2b3a52", selectforeground=FG,
-            relief="flat", borderwidth=0, highlightthickness=0, height=12, activestyle="none", exportselection=False,
-            font=SMALL, selectborderwidth=0)
-        layer_list.pack(fill="both",expand=True)
+            layers, tk.Listbox, horizontal=True, bg="#0c111b", fg=FG, selectbackground=ACTIVE_BG, selectforeground=ACCENT,
+            relief="flat", borderwidth=0, highlightthickness=1, highlightbackground=EDGE, height=12, activestyle="none",
+            exportselection=False, font=SMALL, selectborderwidth=0)
+        layer_list.pack(fill="both", expand=True)
         self.layers_scrollbar = self.layers_widget.vertical_scrollbar
         self.layers_widget.bind("<<ListboxSelect>>", self.layer_selected)
         self.layers_widget.bind("<Double-Button-1>", self.rename_layer)
@@ -526,43 +571,60 @@ class DesktopUI:
             self.button(row, text, cb, padx=9, pady=4, font=SMALL).pack(side="left", padx=(0, 4))
         row = tk.Frame(layer_footer, bg=PANEL)
         row.pack(fill="x", pady=3)
-        self.label(row, "不透明度", MUTED, SMALL).pack(side="left")
-        self._entry(row, self.opacity_var, 4).pack(side="left", padx=8)
-        self.button(row, "应用", self.apply_opacity, pady=2, font=SMALL).pack(side="left")
-        self._section(automate, "批量操作", "可预览 · 可撤销")
-        self.quality_label=self.label(automate,"自检：待检查与 AI 看图复核",ACCENT,SMALL,wraplength=270,justify="left")
-        self.quality_label.pack(anchor="w",pady=(0,5))
-        self.button(automate,"检查成品",self.quality_dialog,font=SMALL).pack(fill="x",pady=(0,8))
-        self.button(automate, "图片 → 像素底稿", self.reference_dialog, True, font=SMALL).pack(fill="x", pady=(0, 10))
+        self.label(row, "透明", MUTED, SMALL).pack(side="left")
+        self._entry(row, self.opacity_var, 4).pack(side="left", padx=5, ipady=2)
+        self.button(row, "应用", self.apply_opacity, pady=2, padx=7, font=SMALL).pack(side="left", padx=(0, 8))
+        self._option(row, self.blend_mode_var, ["normal", "multiply", "screen", "overlay", "add"],
+                     lambda _: self.apply_blend_mode()).pack(side="right")
+
+        # Operations / Automate tab
+        self._section(automate, "智能工具与批量操作", "可预览 · 可撤销")
+        self.button(automate, "图片 → 像素底稿", self.reference_dialog, True, font=SMALL, pady=6).pack(fill="x", pady=(0, 8))
+        for title, hint, cb, stripe in [
+            ("像素质量体检", "检查色数、孤立噪点、FX 层次与建议", self.audit_dialog, GREEN),
+            ("自动按明度拆层", "一键将当前图层按明暗拆为 4 个编辑层", self.split_layers_quick, ACCENT),
+            ("动画接触表 / 多帧总览", "网格总览全部动画帧并点击跳转", self.overview_dialog, "#818cf8"),
+        ]:
+            card = tk.Frame(automate, bg=FIELD, highlightthickness=1, highlightbackground=EDGE)
+            card.pack(fill="x", pady=3)
+            tk.Frame(card, bg=stripe, width=3).pack(side="left", fill="y")
+            inner = tk.Frame(card, bg=FIELD, padx=10, pady=7)
+            inner.pack(side="left", fill="both", expand=True)
+            self.button(inner, title + "  →", cb, padx=0, pady=0, bg=FIELD, highlightthickness=0,
+                        font=("Microsoft YaHei UI", 9, "bold"), hover=False).pack(anchor="w")
+            self.label(inner, hint, MUTED, ("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(3, 0))
+
+        self._section(automate, "关键帧预设", "一键扩帧")
         for kind, title, hint in [("float", "起伏循环", "复制当前帧，让当前图层周期移动"),
                                   ("travel", "往返位移", "设置终点偏移，自动生成往返动作"),
                                   ("duration", "批量帧时长", "统一指定范围的动画节奏"),
                                   ("duplicate", "复制帧范围", "保留全部图层与原始时长"),
                                   ("outline", "批量像素描边", "当前图层 · 当前颜色 · 指定帧范围")]:
-            card = tk.Frame(automate, bg=FIELD, padx=10, pady=8)
-            card.pack(fill="x", pady=4)
+            card = tk.Frame(automate, bg=FIELD, padx=10, pady=7, highlightthickness=1, highlightbackground=EDGE)
+            card.pack(fill="x", pady=3)
             self.button(card, title + "  →", lambda k=kind: self.automation_dialog(k), padx=0, pady=0,
-                        font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w")
-            self.label(card, hint, MUTED, ("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(5, 0))
-        self.button(automate, "动画接触表 / 多帧总览", self.overview_dialog, font=SMALL).pack(fill="x", pady=12)
-        center = tk.Frame(self.editor_panes, bg=PANEL)
-        self.center_panel=center
+                        bg=FIELD, highlightthickness=0, font=("Microsoft YaHei UI", 9, "bold"), hover=False).pack(anchor="w")
+            self.label(card, hint, MUTED, ("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(3, 0))
+
+        # --- Center Canvas Stage ---
+        center = tk.Frame(self.editor_panes, bg=PANEL, highlightthickness=1, highlightbackground=EDGE)
+        self.center_panel = center
         self.editor_panes.add(center, minsize=220, stretch="always")
         tabs = tk.Frame(center, bg=PANEL, padx=12, pady=6)
-        self.canvas_header=tabs
+        self.canvas_header = tabs
         tabs.pack(fill="x")
-        self.project_label = self.label(tabs, "", font=("Microsoft YaHei UI", 9, "bold"),width=1,anchor="w")
-        self.project_label.pack(side="left",fill="x",expand=True)
-        self.tab_label = self.label(tabs, "", MUTED, SMALL)
-        self.tab_label.pack(side="left",padx=(8,14))
-        settings = tk.Frame(center, bg=PANEL, padx=12, pady=7)
-        self.canvas_settings=settings
+        self.project_label = self.label(tabs, "", FG, font=("Microsoft YaHei UI", 10, "bold"), width=1, anchor="w")
+        self.project_label.pack(side="left", fill="x", expand=True)
+        self.tab_label = tk.Label(tabs, text="", bg=FIELD, fg=MUTED, font=("Consolas", 8),
+                                  padx=8, pady=3, highlightthickness=1, highlightbackground=EDGE)
+        self.tab_label.pack(side="left", padx=(8, 12))
+
+        tk.Frame(center, bg=EDGE, height=1).pack(fill="x")
+        settings = tk.Frame(center, bg=PANEL, padx=12, pady=6)
+        self.canvas_settings = settings
         settings.pack(fill="x")
-        from .feedback_ui import FeedbackPanel
-        self.feedback_toolbar=tk.Frame(center,bg=PANEL,padx=12,pady=8)
-        self.feedback_panel=FeedbackPanel(self,self.feedback_toolbar)
-        edit_controls=tk.Frame(settings,bg=PANEL)
-        self.edit_controls=edit_controls
+        edit_controls = tk.Frame(settings, bg=PANEL)
+        self.edit_controls = edit_controls
         edit_controls.pack(side="left")
         self.undo_button = self.button(edit_controls, "↶", self.undo, padx=8, pady=2)
         self.undo_button.pack(side="left")
@@ -570,27 +632,42 @@ class DesktopUI:
         self.redo_button.pack(side="left", padx=(3, 8))
         Tooltip(self.undo_button, "撤销  Ctrl+Z")
         Tooltip(self.redo_button, "重做  Ctrl+Y")
-        self.tool_name_label = self.label(edit_controls, "铅笔", ACCENT, SMALL)
+
+        self.active_color_chip = tk.Frame(edit_controls, width=18, height=18, bg=ACCENT,
+                                          highlightthickness=1, highlightbackground=FG, cursor="hand2")
+        self.active_color_chip.pack(side="left", padx=(0, 6))
+        self.active_color_chip.pack_propagate(False)
+        self.active_color_chip.bind("<Button-1>", lambda e: self.control_notebook.select(self.palette_page))
+        Tooltip(self.active_color_chip, "当前画笔颜色（点击切换调色板）")
+
+        self.tool_name_label = self.label(edit_controls, "铅笔", ACCENT, ("Microsoft YaHei UI", 9, "bold"))
         self.tool_name_label.pack(side="left", padx=(0, 8))
-        tk.Spinbox(edit_controls, from_=1, to=16, width=3, textvariable=self.stroke_size, bg=BG, fg=FG,
-                   buttonbackground=FIELD, relief="flat", insertbackground=FG).pack(side="left")
-        self._check(edit_controls, "实心", self.filled).pack(side="left", padx=5)
+        tk.Spinbox(edit_controls, from_=1, to=16, width=3, textvariable=self.stroke_size, bg="#0c111b", fg=FG,
+                   buttonbackground=FIELD, relief="flat", highlightthickness=1, highlightbackground=EDGE,
+                   insertbackground=ACCENT).pack(side="left")
+        self._check(edit_controls, "实心", self.filled).pack(side="left", padx=6)
         self._option(edit_controls, self.symmetry_var, ["关闭对称", "左右对称", "上下对称", "四向对称"], lambda _: self.render()).pack(side="left")
-        self.button(tabs, "适应", self.fit, pady=3, padx=7, font=SMALL,bg=PANEL).pack(side="right")
-        self.button(tabs, "−", lambda: self.change_zoom(-1), pady=3, padx=7,bg=PANEL).pack(side="right", padx=2)
-        self.zoom_label = self.label(tabs, "100%", MUTED, ("Consolas", 9))
+
+        self.button(tabs, "适应", self.fit, pady=3, padx=8, font=SMALL).pack(side="right")
+        self.button(tabs, "−", lambda: self.change_zoom(-1), pady=3, padx=7).pack(side="right", padx=2)
+        self.zoom_label = self.label(tabs, "100%", ACCENT, ("Consolas", 9))
         self.zoom_label.pack(side="right", padx=4)
-        self.button(tabs, "+", lambda: self.change_zoom(1), pady=3, padx=7,bg=PANEL).pack(side="right", padx=2)
-        view_button = tk.Menubutton(tabs, text="视图 ▾", bg=PANEL, fg=MUTED, activebackground=EDGE,
-                                    activeforeground=FG, relief="flat", font=SMALL, padx=7, pady=3)
-        view_menu = tk.Menu(view_button, tearoff=False, bg=FIELD, fg=FG)
+        self.button(tabs, "+", lambda: self.change_zoom(1), pady=3, padx=7).pack(side="right", padx=2)
+        view_button = tk.Menubutton(tabs, text="视图 ▾", bg=FIELD, fg=FG, activebackground=HOVER,
+                                    activeforeground=ACCENT, relief="flat", bd=0, highlightthickness=1,
+                                    highlightbackground=EDGE, font=SMALL, padx=8, pady=3, cursor="hand2")
+        view_menu = tk.Menu(view_button, tearoff=False, bg=FIELD, fg=FG, activebackground=ACTIVE_BG, activeforeground=ACCENT, bd=0)
         for text, var in [("像素网格", self.show_grid), ("洋葱皮", self.onion), ("部位标记", self.show_regions), ("参考叠加", self.show_reference)]:
             view_menu.add_checkbutton(label=text, variable=var, command=self.render)
         view_menu.add_separator()
+        for label_text, bg_key in [("背景：棋盘格", "checker"), ("背景：暗夜舞台", "dark"), ("背景：浅灰舞台", "light")]:
+            view_menu.add_radiobutton(label=label_text, variable=self.canvas_backdrop, value=bg_key, command=self.render)
+        view_menu.add_separator()
         view_menu.add_command(label="调整画布…", command=self.resize_dialog)
         view_button.config(menu=view_menu)
-        view_button.pack(side="right", padx=(0, 5))
-        self.canvas = tk.Canvas(center, bg="#0b0f16", highlightthickness=0, cursor="crosshair")
+        view_button.pack(side="right", padx=(0, 6))
+
+        self.canvas = tk.Canvas(center, bg="#080b12", highlightthickness=0, cursor="crosshair")
         self.canvas.pack(fill="both", expand=True)
         for event, handler in [("<Configure>", lambda e: self.render()), ("<Button-1>", self.pointer_down),
                                ("<B1-Motion>", self.pointer_drag), ("<ButtonRelease-1>", self.pointer_up),
@@ -600,7 +677,7 @@ class DesktopUI:
                                ("<MouseWheel>", self.wheel), ("<Button-2>", self.pan_start), ("<B2-Motion>", self.pan_move),
                                ("<Button-4>", lambda e: self.change_zoom(1)), ("<Button-5>", lambda e: self.change_zoom(-1))]:
             self.canvas.bind(event, handler)
-        self.tool_hint = self.label(center, "", MUTED, ("Microsoft YaHei UI", 8), anchor="w", padx=12, pady=3)
+        self.tool_hint = self.label(center, "", MUTED, ("Microsoft YaHei UI", 8), anchor="w", padx=12, pady=4)
         self.tool_hint.pack(fill="x")
         self.choose_tool("pen")
 
@@ -752,26 +829,33 @@ class DesktopUI:
             return None
         return self.project_action('remove',project_ids=project_ids)
 
-    def project_tab(self,entry,title):
+    def project_tab(self, entry, title):
         """One browser-style tab: the title switches projects, the trailing × closes the tab."""
-        background=FIELD if entry['active'] else BG
-        pointer='hand2' if entry['available'] else 'arrow'
-        tab=tk.Frame(self.project_tabs,bg=background,cursor=pointer)
-        name=tk.Label(tab,text=title[:25],bg=background,fg=ACCENT if entry['active'] else MUTED,
-                      font=SMALL,padx=6,pady=5,anchor='w',cursor=pointer)
-        name.pack(side='left')
-        close=tk.Label(tab,text='✕',bg=background,fg=MUTED,font=SMALL,padx=4,pady=5,cursor='hand2')
-        close.pack(side='left')
-        tab.entry,tab.name_label,tab.close_label=entry,name,close
-        if entry['available']:
-            name.bind('<Button-1>',lambda event,key=entry['id']:self.project_action('switch',project_id=key))
-        close.bind('<Button-1>',lambda event,key=entry['id']:self.close_project_tab(event,key))
-        close.bind('<Enter>',lambda event:close.config(fg=FG))
-        close.bind('<Leave>',lambda event:close.config(fg=MUTED))
-        for widget in (tab,name,close):
+        active = bool(entry["active"])
+        background = ACTIVE_BG if active else PANEL
+        border_col = ACCENT if active else EDGE
+        pointer = "hand2" if entry["available"] else "arrow"
+        tab = tk.Frame(self.project_tabs, bg=background, cursor=pointer,
+                       highlightthickness=1, highlightbackground=border_col)
+        name = tk.Label(tab, text=title[:25], bg=background, fg=FG if active else MUTED,
+                        font=("Microsoft YaHei UI", 9, "bold") if active else SMALL,
+                        padx=8, pady=4, anchor="w", cursor=pointer)
+        name.pack(side="left")
+        close = tk.Label(tab, text="✕", bg=background, fg=MUTED, font=SMALL, padx=5, pady=4, cursor="hand2")
+        close.pack(side="left")
+        tab.entry, tab.name_label, tab.close_label = entry, name, close
+        if entry["available"]:
+            name.bind("<Button-1>", lambda event, key=entry["id"]: self.project_action("switch", project_id=key))
+        close.bind("<Button-1>", lambda event, key=entry["id"]: self.close_project_tab(event, key))
+        close.bind("<Enter>", lambda *_args: close.config(fg=FG) if close.winfo_exists() else None)
+        close.bind("<Leave>", lambda *_args: close.config(fg=MUTED) if close.winfo_exists() else None)
+        if not active and entry["available"]:
+            tab.bind("<Enter>", lambda *_args: (tab.config(bg=FIELD), name.config(bg=FIELD, fg=FG), close.config(bg=FIELD)) if tab.winfo_exists() else None, add="+")
+            tab.bind("<Leave>", lambda *_args: (tab.config(bg=PANEL), name.config(bg=PANEL, fg=MUTED), close.config(bg=PANEL)) if tab.winfo_exists() else None, add="+")
+        for widget in (tab, name, close):
             self.bind_project_scroll(widget)
-            widget.bind('<Button-3>',lambda event,key=entry['id']:self.project_context_menu(event,key))
-        Tooltip(name,title+'\n'+entry['path']+'\n×或右键可关闭标签页；工程文件与历史版本不受影响。')
+            widget.bind("<Button-3>", lambda event, key=entry["id"]: self.project_context_menu(event, key))
+        Tooltip(name, title + "\n" + entry["path"] + "\n×或右键可关闭标签页；工程文件与历史版本不受影响。")
         return tab
 
     def close_project_tab(self,event,project_id):
@@ -852,11 +936,6 @@ class DesktopUI:
         self.refresh()
         return HistoryDialog(self)
 
-    def storage_dialog(self,settings=None,on_cleanup=None):
-        from .storage_ui import StorageDialog
-        self.sync_service()
-        return StorageDialog(self,settings,on_cleanup)
-
     def compare_projects_dialog(self,project_ids=None):
         from .project_ui import ComparisonDialog
         self.sync_service()
@@ -870,42 +949,6 @@ class DesktopUI:
             return existing
         self.reference_window = ReferenceDialog(self)
         return self.reference_window
-
-    def material_dialog(self):
-        from .material_ui import MaterialDialog
-        existing=getattr(self,'material_window',None)
-        if existing and existing.dialog.winfo_exists():
-            existing.dialog.lift()
-            return existing
-        self.material_window=MaterialDialog(self)
-        return self.material_window
-
-    def character_dialog(self):
-        from .character_ui import CharacterDialog
-        existing = getattr(self, "character_window", None)
-        if existing and existing.dialog.winfo_exists():
-            existing.dialog.lift()
-            return existing
-        self.character_window = CharacterDialog(self)
-        return self.character_window
-
-    def quality_dialog(self,review_id=None):
-        from .quality_ui import QualityDialog
-        self.stop_play()
-        existing=getattr(self,"quality_window",None)
-        if existing and existing.dialog.winfo_exists():
-            if existing.doc_id==self.doc.id and existing.loaded_policy==self.doc.quality_policy and existing.region_names==list(self.doc.regions):
-                existing.dialog.lift()
-                if review_id is None:
-                    tag=self.tag_var.get()
-                    existing.settings_scope.set('动作 · '+tag if tag in self.doc.tags else '整张图集 / 全局要求')
-                    existing.load_policy()
-                existing.run(review_id)
-                return existing
-            existing.dialog.destroy()
-        self.sync_service()
-        self.quality_window=QualityDialog(self,review_id)
-        return self.quality_window
 
     def apply_duration(self):
         try:
@@ -1046,8 +1089,6 @@ class DesktopUI:
         # Export the document shown when the window opened, even if AI edits later.
         source = Document.from_dict(self.doc.to_dict())
         source_key = (self.doc.id, self.doc.revision)
-        draft_export=tk.BooleanVar(value=not self.service.quality.coverage(source, self.tag_var.get() if self.tag_var.get() in source.tags else None)['passed'] or
-                                   bool(pending_feedback(source)))
         body = tk.Frame(dialog, bg=PANEL, padx=22, pady=18)
         body.pack(fill="both", expand=True)
         self.label(body, "导出游戏素材", font=("Microsoft YaHei UI", 16, "bold")).pack(anchor="w")
@@ -1064,7 +1105,7 @@ class DesktopUI:
         tag = tk.StringVar(value=initial_tag)
         row = tk.Frame(body, bg=PANEL)
         row.pack(fill="x", pady=8)
-        self._option(row, kind, ["透明 PNG", "精灵表 + JSON", "动画 GIF"]).pack(side="left")
+        self._option(row, kind, ["透明 PNG", "精灵表 + JSON", "动画 GIF", "透明动图 WebP", "透明动图 APNG"]).pack(side="left")
         tag_choice = self._option(row, tag, ["全部帧", *source.tags])
         tag_choice.pack(side="left", padx=8)
         for title, var in [("倍数", scale), ("每行列数", columns)]:
@@ -1076,7 +1117,6 @@ class DesktopUI:
         sheet_format=tk.StringVar(value='原生 JSON')
         self._option(format_row,sheet_format,list(FORMAT_LABELS)).pack(side='left')
         self.label(body, "PNG 导出当前帧；动画按所选动作导出。精灵表附带帧坐标、时长和动作标签。", MUTED, SMALL).pack(anchor="w", pady=7)
-        self._check(body,"直接导出当前版本（不标记为 AI 验收）",draft_export).pack(anchor="w",pady=3)
         preview = tk.Label(body, bg=BG)
         preview.pack(fill="both", expand=True)
         hint = self.label(body, "", MUTED, SMALL, justify="left")
@@ -1085,13 +1125,14 @@ class DesktopUI:
         def update():
             job[0], valid[0] = None, False
             try:
-                k = {"透明 PNG": "png", "精灵表 + JSON": "sheet", "动画 GIF": "gif"}[kind.get()]
+                k = {"透明 PNG": "png", "精灵表 + JSON": "sheet", "动画 GIF": "gif",
+                     "透明动图 WebP": "webp", "透明动图 APNG": "apng"}[kind.get()]
                 if k=='sheet' and not format_row.winfo_manager():format_row.pack(fill='x',after=row,pady=(0,6))
                 elif k!='sheet' and format_row.winfo_manager():format_row.pack_forget()
                 s, c = scale.get(), columns.get()
                 if not 1 <= s <= 16 or not 1 <= c <= 256:
                     raise PixelError("导出倍数 1–16，每行列数 1–256")
-                indexes = source.frame_indices(tag.get() if tag.get() in source.tags else None, playback=k == "gif")
+                indexes = source.frame_indices(tag.get() if tag.get() in source.tags else None, playback=k in ("gif", "webp", "apng"))
                 if k == "png":
                     indexes = [source.active_frame]
                 w = source.width*s*(c if k == "sheet" else 1)
@@ -1099,7 +1140,6 @@ class DesktopUI:
                 if source.width*source.height*len(indexes)*s*s > 16_777_216 or w*h > 16_777_216:
                     raise PixelError("输出超过 16M 像素；请降低倍数或缩小动作范围")
                 if k == "sheet":
-                    # Match the selected column layout; huge sheets use a bounded first-row preview.
                     shown = indexes[:min(32, max(c, 1)*4)]
                     im = contact_preview(source, shown, columns=min(c, len(shown)))
                 elif k == "png":
@@ -1109,14 +1149,20 @@ class DesktopUI:
                 ratio = min(max(1, preview.winfo_width()-10)/im.width, max(1, preview.winfo_height()-10)/im.height, 8)
                 photo[0] = ImageTk.PhotoImage(im.resize((max(1, int(im.width*ratio)), max(1, int(im.height*ratio))), Image.Resampling.NEAREST))
                 preview.config(image=photo[0], text="")
-                hint.config(text=f"输出：{w} × {h} px  ·  {len(indexes)} 帧  ·  {s}× 最近邻\n" + ("布局预览含帧号；实际 PNG 精灵表保留透明背景且不含帧号。" if k == "sheet" else "GIF 预览前 12 帧，采用二值透明和 10ms 时长精度。" if k == "gif" else "保留 RGBA 透明通道。"), fg=MUTED)
+                desc_line = (
+                    "布局预览含帧号；实际 PNG 精灵表保留透明背景且不含帧号。" if k == "sheet" else
+                    "GIF 预览前 12 帧，采用二值透明和 10ms 时长精度（透明光晕推荐 WebP/APNG）。" if k == "gif" else
+                    "无损全 RGBA 透明动画（完整保留半透明光晕与边缘柔和阴影）。" if k in ("webp", "apng") else
+                    "保留 RGBA 透明通道。"
+                )
+                hint.config(text=f"输出：{w} × {h} px  ·  {len(indexes)} 帧  ·  {s}× 最近邻\n" + desc_line, fg=MUTED)
                 if k=='sheet':
                     description=('PNG + Aseprite JSON + SpriteFrames.tres；一起放入 Godot，纹理过滤选最近邻。'
                         if FORMAT_LABELS[sheet_format.get()]=='godot' else 'PNG + '+sheet_format.get()+'；保留完整画布、毫秒时长与动作标签。')
                     hint.config(text=hint.cget('text')+'\n'+description)
                 valid[0] = True
             except (ValueError, tk.TclError) as exc:
-                hint.config(text=user_error(exc), fg="#f19493")
+                hint.config(text=user_error(exc), fg=DANGER)
                 preview.config(image="", text="请调整导出参数", fg=MUTED)
             export_button.config(state="normal" if valid[0] else "disabled")
         def schedule(*_):
@@ -1128,28 +1174,35 @@ class DesktopUI:
         def export():
             if not valid[0]:
                 return
-            k = {"透明 PNG": "png", "精灵表 + JSON": "sheet", "动画 GIF": "gif"}[kind.get()]
-            chosen_tag=tag.get() if tag.get() in source.tags else None
-            fmt=FORMAT_LABELS[sheet_format.get()] if k=='sheet' else 'native'
-            if not draft_export.get():
-                try:
-                    self.service.quality.require_pass(source,chosen_tag,frame=source.active_frame if k=="png" else None,continuous=k=='gif')
-                except ValueError as exc:
-                    messagebox.showinfo("导出范围需要确认",str(exc)+"\n可选择对应动作或“直接导出当前版本”。",parent=dialog)
-                    return
-            extension = ".gif" if k == "gif" else ".png"
-            path = filedialog.asksaveasfilename(parent=dialog, initialdir=WORKSPACE / "exports", initialfile=source.name + ("-当前版" if draft_export.get() else "") + ("-sheet" if k == "sheet" else "") + extension,
-                                                defaultextension=extension, filetypes=[(k.upper(), "*"+extension)])
+            k = {"透明 PNG": "png", "精灵表 + JSON": "sheet", "动画 GIF": "gif",
+                 "透明动图 WebP": "webp", "透明动图 APNG": "apng"}[kind.get()]
+            chosen_tag = tag.get() if tag.get() in source.tags else None
+            fmt = FORMAT_LABELS[sheet_format.get()] if k == "sheet" else "native"
+            extension = ".gif" if k == "gif" else ".webp" if k == "webp" else ".png"
+            path = filedialog.asksaveasfilename(
+                parent=dialog,
+                initialdir=WORKSPACE / "exports",
+                initialfile=source.name + ("-sheet" if k == "sheet" else "") + extension,
+                defaultextension=extension,
+                filetypes=[(k.upper(), "*" + extension)],
+            )
             if not path:
                 return
-            if any(p.exists() for p in export_paths(path,k,fmt)[1:]):
+            if any(p.exists() for p in export_paths(path, k, fmt)[1:]):
                 if not messagebox.askyesno("覆盖图集配套文件", "对应的 JSON 或 Godot 资源已存在，是否同时覆盖这次导出的配套文件？", parent=dialog):
                     return
             try:
-                check_sidecars(path,k,fmt)
-                source.export(path, k, scale=scale.get(), columns=columns.get(), tag=chosen_tag,
-                              loop=effective_policy(source,chosen_tag)['loop'],sheet_format=fmt)
-                self.status_label.config(text=("已导出当前版本 · " if draft_export.get() else "已导出已验收成品 · ") + path, fg=GREEN)
+                check_sidecars(path, k, fmt)
+                source.export(
+                    path,
+                    k,
+                    scale=scale.get(),
+                    columns=columns.get(),
+                    tag=chosen_tag,
+                    loop=True,
+                    sheet_format=fmt,
+                )
+                self.status_label.config(text="已导出 · " + path, fg=GREEN)
                 dialog.destroy()
             except (OSError, ValueError) as exc:
                 messagebox.showerror("导出失败", user_error(exc), parent=dialog)
@@ -1170,9 +1223,6 @@ class DesktopUI:
                 menu.add_command(label=name, command=tk._setit(tag, name))
             if tag.get() not in source.tags:
                 tag.set("全部帧")
-            coverage = self.service.quality.coverage(source,tag.get() if tag.get() in source.tags else None)
-            if not coverage['passed'] or pending_feedback(source):
-                draft_export.set(True)
             if job[0]:
                 dialog.after_cancel(job[0])
                 job[0] = None
@@ -1260,12 +1310,8 @@ class DesktopUI:
         list_frame.pack(fill="both", expand=True, padx=18, pady=12)
         commands = [(f"{name}   [{key}]", lambda t=tool: self.choose_tool(t)) for tool, (name, key, _) in TOOL_INFO.items()]
         commands += [("适应画布  [F]", self.fit), ("另存为  [Ctrl Shift S]", self.save_as), ("新建工程", self.new_dialog),
-                     ("检查更新 · 新版本与下载", self.show_updates),
-                     ("角色与动作 · 造型规范 / 逐帧检查",self.character_dialog),
-
-                     ("成品自检 · 证据 / 循环播放 / AI结论",self.quality_dialog),
+                     ("像素质量体检", self.audit_dialog), ("自动按明度拆层", self.split_layers_quick),
                      ("图片像素化 · 预览 / 可编辑底稿", self.reference_dialog),
-                     ("法线与光照 · 可选材质预览", self.material_dialog),
                      ("导出素材", self.export_dialog), ("调整画布", self.resize_dialog), ("多帧总览", self.overview_dialog),
                      ("自动化 · 起伏循环", lambda: self.automation_dialog("float")),
                      ("自动化 · 往返位移", lambda: self.automation_dialog("travel")),
@@ -1303,6 +1349,100 @@ class DesktopUI:
         entry.bind("<Up>", arrow)
         update()
         entry.focus_set()
+
+    def audit_dialog(self):
+        self.stop_play()
+        dialog = tk.Toplevel(self.root)
+        dialog.title("像素质量体检 · Pixel Audit")
+        place_dialog(dialog, self.root, 620, 480)
+        dialog.configure(bg=PANEL)
+        dialog.transient(self.root)
+        body = tk.Frame(dialog, bg=PANEL, padx=22, pady=18)
+        body.pack(fill="both", expand=True)
+
+        head = tk.Frame(body, bg=PANEL)
+        head.pack(fill="x", pady=(0, 12))
+        self.label(head, "像素质量体检", FG, ("Microsoft YaHei UI", 15, "bold")).pack(side="left")
+        score_badge = tk.Label(head, text="--", bg=FIELD, fg=GREEN, font=("Segoe UI", 14, "bold"),
+                               padx=14, pady=4, highlightthickness=1, highlightbackground=EDGE)
+        score_badge.pack(side="right")
+
+        cards = tk.Frame(body, bg=PANEL)
+        cards.pack(fill="x", pady=(0, 12))
+        stat_vars = {}
+        stat_defs = [
+            ("size", "画布 / 帧数"), ("colors", "独特色数"), ("layers", "主体 / FX 层"),
+            ("orphans", "孤立杂点"), ("jaggies", "锯齿角落"), ("semi", "主体半透"),
+        ]
+        for idx, (key, caption) in enumerate(stat_defs):
+            cards.columnconfigure(idx % 3, weight=1)
+            card = tk.Frame(cards, bg=FIELD, padx=10, pady=8, highlightthickness=1, highlightbackground=EDGE)
+            card.grid(row=idx // 3, column=idx % 3, sticky="nsew", padx=(0 if idx % 3 == 0 else 4, 0), pady=4)
+            self.label(card, caption, MUTED, ("Microsoft YaHei UI", 8)).pack(anchor="w")
+            val = self.label(card, "-", FG, ("Consolas", 11, "bold"))
+            val.pack(anchor="w", pady=(3, 0))
+            stat_vars[key] = val
+
+        self.label(body, "诊断详情与修复建议", FG, ("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", pady=(4, 6))
+        notes = tk.Text(body, bg="#0c111b", fg=FG, height=7, relief="flat", padx=12, pady=10,
+                        highlightthickness=1, highlightbackground=EDGE, wrap="word", font=SMALL)
+        notes.pack(fill="both", expand=True)
+
+        actions = tk.Frame(body, bg=PANEL)
+        actions.pack(fill="x", pady=(12, 0))
+
+        def refresh_report():
+            report = audit_pixel_art(self.doc)
+            score = report["score"]
+            col = GREEN if score >= 90 else AMBER if score >= 70 else DANGER
+            score_badge.config(text=f"{score} 分", fg=col, highlightbackground=col)
+            stat_vars["size"].config(text=f"{report['width']}×{report['height']} · {report['frame_count']}f")
+            stat_vars["colors"].config(text=str(report["unique_colors"]))
+            subj_n = max(0, report["layer_count"] - report.get("fx_layers", 0))
+            stat_vars["layers"].config(text=f"{subj_n} / {report.get('fx_layers', 0)}")
+            stat_vars["orphans"].config(text=str(report["orphan_pixels"]), fg=AMBER if report["orphan_pixels"] else GREEN)
+            stat_vars["jaggies"].config(text=str(report["jaggy_corners"]))
+            stat_vars["semi"].config(text=str(report["semi_transparent_non_glow"]))
+            notes.config(state="normal")
+            notes.delete("1.0", "end")
+            if not report["warnings"]:
+                notes.insert("end", "✓ 当前像素主体清晰干净：无孤立噪点，未见异常半透脏边，特效/阴影层已自动豁免。")
+            else:
+                for w_msg in report["warnings"]:
+                    notes.insert("end", f"• {w_msg}\n")
+                if report["suggestions"]:
+                    notes.insert("end", "\n建议：\n")
+                    for s_msg in report["suggestions"]:
+                        notes.insert("end", f"  → {s_msg}\n")
+            notes.config(state="disabled")
+            if report["orphan_pixels"]:
+                clean_btn.config(state="normal", bg=ACCENT, fg=ACCENT_FG, highlightbackground=ACCENT)
+            else:
+                clean_btn.config(state="disabled", bg=FIELD, fg=MUTED, highlightbackground=EDGE)
+
+        def fix_orphans():
+            if self.apply([{"op": "cleanup", "despeckle": True, "dejag": False}], "清理孤立噪点"):
+                refresh_report()
+
+        clean_btn = self.button(actions, "一键清理主体孤立噪点", fix_orphans, True)
+        clean_btn.pack(side="left")
+        self.button(actions, "重新体检", refresh_report).pack(side="left", padx=8)
+        self.button(actions, "关闭", dialog.destroy).pack(side="right")
+        refresh_report()
+        return dialog
+
+    def split_layers_quick(self):
+        self.apply([{"op": "split_layers", "mode": "by_luminance", "max_layers": 4, "keep_source": False}], "按明度拆层")
+
+    def load_palette_preset(self):
+        name = self.preset_var.get()
+        if not self.apply([{"op": "palette_preset", "name": name, "remap": False}], f"加载色板 · {name}"):
+            self.apply([{"op": "palette_add", "colors": PALETTES[name]}], f"追加色板 · {name}")
+
+    def apply_blend_mode(self):
+        mode = self.blend_mode_var.get()
+        if mode != self.doc.layer().blend_mode:
+            self.apply([{"op": "layer_set", "blend_mode": mode}], f"混合模式 · {mode}")
 
 
 class AutomationDialog:

@@ -11,8 +11,18 @@ def main():
         os.environ["PIXEL_LOOM_WORKSPACE"] = str(Path(folder) / "workspace")
         import tkinter as tk
         from pixel_workbench.app import Editor
-        from pixel_workbench.guidance import STARTER
         from pixel_workbench.model import Document
+        STARTER = [
+            {"op": "palette_set", "colors": ["#00000000", "#101c2bff", "#5fb7b8ff", "#d5f5e4ff"]},
+            {"op": "layer_add", "id": "body", "name": "body"},
+            {"op": "polygon", "layer": "body", "frame": 0,
+             "points": [[6, 25], [7, 17], [10, 11], [16, 8], [22, 11], [25, 17], [26, 25]], "color": 1},
+            {"op": "bezier", "layer": "body", "frame": 0, "points": [[8, 18], [10, 10], [18, 9]], "color": 2},
+            {"op": "layer_add", "id": "eyes", "name": "eyes"},
+            {"op": "rect", "layer": "eyes", "frame": 0, "x": 11, "y": 16, "width": 2, "height": 3, "color": 3},
+            {"op": "rect", "layer": "eyes", "frame": 0, "x": 19, "y": 16, "width": 2, "height": 3, "color": 3},
+            {"op": "region_define", "name": "face", "rect": [10, 14, 12, 8]},
+        ]
         from unittest.mock import patch
         from types import SimpleNamespace
         root = tk.Tk()
@@ -153,8 +163,8 @@ def main():
             assert str(reference.style_clear_button.cget("state")) == "disabled"
             with patch.object(root, "clipboard_clear"), patch.object(root, "clipboard_append") as copied:
                 reference.copy_prompt()
-                assert "pixel_reference" in copied.call_args.args[0]
-                assert "mode='draft'" in copied.call_args.args[0]
+                assert "pixel_pixelize" in copied.call_args.args[0]
+                assert "pixel_draw" in copied.call_args.args[0]
             editor.path = Path(folder) / "workspace/projects/before-redraw.pixloom"
             assert editor.save()
             assert reference.begin()
@@ -173,36 +183,6 @@ def main():
             editor.undo()
             assert editor.service.references.context["settings"]["brightness"] == 1.0
             reference.dialog.destroy()
-            assert editor.apply([{"op":"pixel","x":4,"y":6,"color":1}],"quality fixture pixel")
-            before_review=editor.doc.fingerprint()
-            quality=editor.quality_dialog()
-            root.update()
-            assert quality.ticket and quality.player_job
-            assert editor.doc.fingerprint()==before_review
-            first_index=quality.index
-            if quality.player_job:
-                quality.dialog.after_cancel(quality.player_job)
-                quality.player_job=None
-            quality.tick()
-            assert quality.index==(first_index+1)%len(quality.play_indices)
-            quality.step(1)
-            assert not quality.playing
-            evidence=editor.service.review_evidence({"review_id":quality.ticket["id"]})
-            submitted=editor.dispatch("POST","/review/submit",{}, {"review_id":evidence["review_id"],
-                "visual_checks":[{"criterion_id":c["id"],"verdict":"pass","reason":"GUI protocol fixture assertion"} for c in evidence["criteria"]],
-                "warning_resolutions":[{"warning_id":w["id"],"verdict":"acceptable","reason":"Intentional GUI fixture"} for w in evidence["warnings"]],
-                "method":"frames_and_timing","summary":"GUI fixture review","expected_revision":editor.doc.revision,"expected_document_id":editor.doc.id})[0]
-            assert submitted["review"]["status"]=="passed"
-            quality.render_report()
-            assert "通过" in quality.badge.cget("text")
-            quality.dialog.destroy()
-            quality=editor.quality_dialog()
-            root.update()
-            assert "通过" in quality.badge.cget("text")
-            editor.apply([{"op":"pixel","x":0,"y":0,"color":7}],"changed after review")
-            quality.render_report()
-            assert "修改" in quality.badge.cget("text")
-            quality.dialog.destroy()
             editor.sync_service()
             expected = {"expected_revision": editor.doc.revision, "expected_document_id": editor.doc.id,
                         "ops": [{"op": "pixel", "x": 0, "y": 0, "color": 1}], "include_preview": False}
@@ -215,7 +195,7 @@ def main():
                 "read-only workflow previews", "animated preview", "one-undo workflow commit", "stale preview protection",
                 "all five workflows", "new/resize/export/overview/command dialogs", "reference import/settings/new project",
                 "reference overlay does not alter pixels", "bound reference setting undo", "AI prompt copy",
-                "quality evidence/player/report UI", "quality changes become stale", "no Tk callback errors"]}))
+                "no Tk callback errors"]}))
         finally:
             editor.saved_fingerprint = editor.doc.fingerprint()
             editor.dirty = False

@@ -103,15 +103,11 @@ class IterationTests(unittest.TestCase):
         self.assertNotIn('effect_recipe',reopened.state())
         reopened.apply([{'op':'pixel','x':1,'y':1,'color':8}])
         reopened.undo()
-        self.assertEqual(reopened.effect_recipe,data['effect_recipe'])
+        self.assertEqual(reopened._legacy_metadata['effect_recipe'],data['effect_recipe'])
         self.assertEqual(reopened.composite().tobytes(),doc.composite().tobytes())
         self.assertIsNone(importlib.util.find_spec('pixel_workbench.effects'))
         before = self.service.doc.to_dict()
         with self.assertRaises(PixelError) as error:self.call('/effects',action='create')
         self.assertEqual(error.exception.code,'NOT_FOUND')
         self.assertEqual(self.service.doc.to_dict(),before)
-        for value in (float('nan'),object(),'x'*17000):
-            invalid = deepcopy(data)
-            invalid['effect_recipe']['settings']['bad'] = value
-            with self.assertRaises(PixelError):Document.from_dict(invalid)
         json.dumps(data)

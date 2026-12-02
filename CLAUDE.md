@@ -1,5 +1,4 @@
 # Pixel Loom
 
-Read this directory's `README.md` first, then call `pixel_onboard` to verify a real MCP connection.
-Preserve existing artwork. Convert faithfully and separate visible objects into editable layers; no unrequested hidden completion, artistic redesign or animation. Start with compact onboarding and follow the selected MCP task guide; opening/importing alone starts no editing task.
-For application development, the complete source and formal tests are in `project/`; follow `project/AGENTS.md` and work from that directory.
+Read `README.md` and `project/AGENTS.md` first.
+Work from `project/` when running code or tests. Use `pixel_canvas`, `pixel_draw`, `pixel_pixelize`, `pixel_preview`, and `pixel_export` for MCP artwork tasks, or `python -m pixel_workbench.cli` for direct file operations.

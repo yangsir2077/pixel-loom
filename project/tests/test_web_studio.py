@@ -1,0 +1,209 @@
+"""HTTP, security, canvas command, export, pixelize, and live Bridge sync tests for Web Studio."""
+from __future__ import annotations
+
+import base64
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from PIL import Image
+
+from pixel_workbench.cli import Client
+from pixel_workbench.model import Document
+from pixel_workbench.web_studio import StudioServer
+
+
+def _http_call(url: str, *, method: str = "GET", headers: dict | None = None, payload: dict | None = None):
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    req_headers = dict(headers or {})
+    if payload is not None:
+        req_headers.setdefault("Content-Type", "application/json")
+    req = Request(url, data=data, headers=req_headers, method=method)
+    try:
+        with urlopen(req, timeout=5) as resp:
+            return resp.status, resp.headers.get("Content-Type", ""), resp.read()
+    except HTTPError as err:
+        return err.code, err.headers.get("Content-Type", ""), err.read()
+
+
+class WebStudioTests(unittest.TestCase):
+    def test_auth_origin_and_static_asset_guards(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            srv = StudioServer(
+                doc=Document(16, 16, "SecurityCheck"),
+                workspace=root / "work",
+                runtime=root / "run",
+                enable_bridge=False,
+            )
+            try:
+                status, ctype, raw = _http_call(f"{srv.url}/")
+                self.assertEqual(status, 200)
+                self.assertIn("text/html", ctype)
+                html = raw.decode("utf-8")
+                self.assertIn(srv.studio_token, html)
+                for marker in ('data-panel="palette"', 'id="resizer-left"', 'id="floating-layer"', 'id="dropzone-left"'):
+                    self.assertIn(marker, html)
+
+                s_css, _, _ = _http_call(f"{srv.url}/assets/styles.css")
+                s_js, _, raw_js = _http_call(f"{srv.url}/assets/app.js")
+                self.assertEqual(s_css, 200)
+                self.assertEqual(s_js, 200)
+                self.assertIn("pixel-loom-studio-layout-v1", raw_js.decode("utf-8"))
+
+                s_trav, _, _ = _http_call(f"{srv.url}/assets/../model.py")
+                self.assertEqual(s_trav, 404)
+
+                s_unauth, _, _ = _http_call(f"{srv.url}/api/state")
+                self.assertEqual(s_unauth, 401)
+
+                s_origin, _, _ = _http_call(
+                    f"{srv.url}/api/state",
+                    headers={"X-Studio-Token": srv.studio_token, "Origin": "https://evil.example"},
+                )
+                self.assertEqual(s_origin, 403)
+
+                s_qpost, _, _ = _http_call(
+                    f"{srv.url}/api/command?token={srv.studio_token}",
+                    method="POST",
+                    payload={"ops": [{"op": "pixel", "x": 0, "y": 0, "color": "#ff0000ff"}]},
+                )
+                self.assertEqual(s_qpost, 401)
+            finally:
+                srv.close()
+
+    def test_symmetry_drawing_frame_png_undo_redo(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            srv = StudioServer(
+                doc=Document(16, 16, "SymmetryDemo"),
+                workspace=root / "work",
+                runtime=root / "run",
+                enable_bridge=False,
+            )
+            hdr = {"X-Studio-Token": srv.studio_token}
+            try:
+                status, _, raw = _http_call(f"{srv.url}/api/state", headers=hdr)
+                self.assertEqual(status, 200)
+                st = json.loads(raw)
+                self.assertIn("cel_matrix", st)
+                self.assertIn("sweetie16", st["palettes_list"])
+
+                _, _, raw_same = _http_call(
+                    f"{srv.url}/api/state?if_revision={st['revision']}&document_id={st['document_id']}",
+                    headers=hdr,
+                )
+                self.assertTrue(json.loads(raw_same)["unchanged"])
+
+                st_status, _, raw_cmd = _http_call(
+                    f"{srv.url}/api/command",
+                    method="POST",
+                    headers=hdr,
+                    payload={
+                        "ops": [{"op": "pixel", "x": 2, "y": 3, "color": "#ff5500ff"}],
+                        "symmetry": "x",
+                        "label": "symmetry pixel",
+                    },
+                )
+                self.assertEqual(st_status, 200)
+                st2 = json.loads(raw_cmd)
+                self.assertTrue(st2["can_undo"])
+                active_layer = st2["active_layer"]
+                self.assertTrue(st2["cel_matrix"][active_layer][0])
+
+                s_img, _, png_bytes = _http_call(f"{srv.url}/api/frame.png?frame=0&scale=1&token={srv.studio_token}")
+                self.assertEqual(s_img, 200)
+                with Image.open(io.BytesIO(png_bytes)) as img:
+                    self.assertEqual(img.size, (16, 16))
+                    self.assertEqual(img.getpixel((2, 3))[0], 255)
+                    self.assertEqual(img.getpixel((13, 3))[0], 255)
+
+                s_undo, _, raw_undo = _http_call(f"{srv.url}/api/undo", method="POST", headers=hdr, payload={})
+                self.assertEqual(s_undo, 200)
+                self.assertFalse(json.loads(raw_undo)["cel_matrix"][active_layer][0])
+
+                s_redo, _, raw_redo = _http_call(f"{srv.url}/api/redo", method="POST", headers=hdr, payload={})
+                self.assertEqual(s_redo, 200)
+                self.assertTrue(json.loads(raw_redo)["cel_matrix"][active_layer][0])
+            finally:
+                srv.close()
+
+    def test_audit_export_download_and_pixelize_upload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            doc = Document(16, 16, "ExportDemo")
+            doc.apply([{"op": "rect", "x": 3, "y": 3, "width": 10, "height": 10, "color": "#4c8bf5ff"}], "seed")
+            srv = StudioServer(doc=doc, workspace=root / "work", runtime=root / "run", enable_bridge=False)
+            hdr = {"X-Studio-Token": srv.studio_token}
+            try:
+                s_aud, _, raw_aud = _http_call(f"{srv.url}/api/audit", headers=hdr)
+                self.assertEqual(s_aud, 200)
+                self.assertEqual(json.loads(raw_aud)["score"], 100)
+
+                s_exp, _, raw_exp = _http_call(
+                    f"{srv.url}/api/export",
+                    method="POST",
+                    headers=hdr,
+                    payload={"kind": "webp", "scale": 2, "path": "demo.webp"},
+                )
+                self.assertEqual(s_exp, 200)
+                exp_res = json.loads(raw_exp)
+                self.assertTrue(Path(exp_res["path"]).is_file())
+
+                s_dl, _, webp_bytes = _http_call(f"{srv.url}{exp_res['download_url']}")
+                self.assertEqual(s_dl, 200)
+                with Image.open(io.BytesIO(webp_bytes)) as out_img:
+                    self.assertEqual(out_img.format, "WEBP")
+                    self.assertEqual(out_img.size, (32, 32))
+
+                # Upload pixelize test
+                src = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+                for y in range(6, 26):
+                    for x in range(6, 26):
+                        src.putpixel((x, y), (240, 180, 40, 255))
+                buf = io.BytesIO()
+                src.save(buf, format="PNG")
+                data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+                s_pix, _, raw_pix = _http_call(
+                    f"{srv.url}/api/pixelize-upload",
+                    method="POST",
+                    headers=hdr,
+                    payload={"filename": "gem.png", "data_url": data_url, "width": 16, "height": 16, "colors": 8, "apply": True},
+                )
+                self.assertEqual(s_pix, 200)
+                pix_res = json.loads(raw_pix)
+                self.assertEqual((pix_res["width"], pix_res["height"]), (16, 16))
+            finally:
+                srv.close()
+
+    def test_mcp_bridge_live_sync_into_studio(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            srv = StudioServer(
+                doc=Document(16, 16, "LiveSync"),
+                workspace=root / "work",
+                runtime=root / "run",
+                enable_bridge=True,
+            )
+            try:
+                client = Client(root / "run" / "session.json")
+                reply = client.request(
+                    "/command",
+                    payload={"ops": [{"op": "pixel", "x": 7, "y": 8, "color": "#38c980ff"}], "label": "mcp stroke"},
+                )
+                self.assertTrue(reply["ok"])
+                _, _, raw = _http_call(f"{srv.url}/api/state", headers={"X-Studio-Token": srv.studio_token})
+                studio_state = json.loads(raw)
+                self.assertEqual(studio_state["revision"], reply["revision"])
+                self.assertTrue(studio_state["cel_matrix"][studio_state["active_layer"]][0])
+            finally:
+                srv.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -123,11 +123,17 @@ class PixelModelTests(unittest.TestCase):
         self.assertTrue(all(len(layer.cels) == 1 for layer in self.doc.layers))
 
     def test_palette_constraint_and_addition(self):
-        with self.assertRaises(PixelError):
-            self.edit({"op": "pixel", "x": 0, "y": 0, "color": "#123456"})
-        self.edit({"op": "palette_add", "colors": ["#123456"]},
-                  {"op": "pixel", "x": 0, "y": 0, "color": "#123456"})
+        # Unlocked by default: arbitrary #RRGGBB works and syncs palette
+        self.edit({"op": "pixel", "x": 0, "y": 0, "color": "#123456"})
         self.assertEqual(self.doc.composite().getpixel((0, 0)), (18, 52, 86, 255))
+        self.assertIn("#123456ff", self.doc.palette)
+        # Strict mode rejects unknown colors until explicitly added
+        self.edit({"op": "palette_lock", "enabled": True})
+        with self.assertRaises(PixelError):
+            self.edit({"op": "pixel", "x": 1, "y": 0, "color": "#654321"})
+        self.edit({"op": "palette_add", "colors": ["#654321"]},
+                  {"op": "pixel", "x": 1, "y": 0, "color": "#654321"})
+        self.assertEqual(self.doc.composite().getpixel((1, 0)), (101, 67, 33, 255))
 
     def test_named_clip_preserves_surrounding_pixels(self):
         self.edit({"op": "region_define", "name": "eyes", "rect": [2, 2, 3, 2]},

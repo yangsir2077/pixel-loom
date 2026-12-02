@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pixel-loom"
-version = "0.7.19"
+version = "0.8.0"
 description = "A local pixel-art editor with first-class MCP tools for humans and AI agents"
 readme = "README.en.md"
 requires-python = ">=3.11"
@@ -38,7 +38,7 @@ pixel-loom-config = "pixel_workbench.integration:main"
 include = ["pixel_workbench*"]
 
 [tool.setuptools.package-data]
-pixel_workbench = ["resources/*", "resources/support/*"]
+pixel_workbench = ["studio_ui/*", "resources/*.md"]
 
 [tool.ruff]
 target-version = "py311"

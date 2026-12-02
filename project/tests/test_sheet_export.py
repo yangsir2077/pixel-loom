@@ -57,7 +57,7 @@ class SheetExportTests(unittest.TestCase):
         self.assertIn('_0002.png',d['frames'][0]['filename'])
 
     def test_aseprite_repeat_matches_official_string_field_for_one_shots(self):
-        self.doc.apply([{'op':'quality_policy','data':{'tag_policies':{'run':{'loop':False}}}}])
+        self.doc._legacy_metadata['quality_policy'] = {'tag_policies': {'run': {'loop': False}}}
         _,d=self.export('aseprite_hash')
         self.assertNotIn('repeat',d['meta']['frameTags'][0]);self.assertEqual(d['meta']['frameTags'][1]['repeat'],'1')
 
@@ -109,13 +109,12 @@ class SheetExportTests(unittest.TestCase):
         self.assertEqual(e.exception.code,'FILE_EXISTS');self.assertFalse((s.workspace/'collision.png').exists())
         self.assertEqual((s.workspace/'collision.tres').read_text(),'User resource')
 
-    def test_new_formats_cannot_bypass_the_existing_review_gate(self):
+    def test_new_formats_export_directly_without_review_gate(self):
         s=DocumentService(self.doc,workspace=self.root/'work',runtime=self.root/'data')
         for fmt in ['aseprite_hash','aseprite_array','godot']:
-            with self.assertRaises(PixelError) as e:s.dispatch('POST','/export',payload={'path':fmt+'.png','kind':'sheet','sheet_format':fmt,
-                'expected_document_id':s.doc.id,'expected_revision':s.doc.revision})
-            self.assertEqual(e.exception.code,'REVIEW_REQUIRED')
-            self.assertFalse((s.workspace/(fmt+'.png')).exists())
+            res,_=s.dispatch('POST','/export',payload={'path':fmt+'.png','kind':'sheet','sheet_format':fmt})
+            self.assertTrue(res['ok'])
+            self.assertTrue((s.workspace/(fmt+'.png')).exists())
 
     def test_initial_staging_failure_keeps_previous_files_untouched(self):
         target=self.root/'x.png';target.write_bytes(b'original')
@@ -146,15 +145,5 @@ class SheetExportTests(unittest.TestCase):
             self.export('godot',name='new.png')
         self.assertFalse(any(p.exists() for p in export_paths(png,'sheet','godot')))
         self.assertFalse(list(self.root.glob('.pixel-loom-export-*')))
-
-    def test_new_mcp_does_not_silently_export_native_from_an_older_backend(self):
-        from pixel_workbench import mcp_server
-        from unittest.mock import Mock
-        client=Mock();client.request.return_value={'capabilities':{'features':['tag_review']}}
-        with patch.object(mcp_server,'ensure_editor',return_value=client):
-            result=mcp_server.pixel_export(path='out.png',kind='sheet',sheet_format='godot')
-        self.assertTrue(result.isError);self.assertEqual(result.structuredContent['code'],'BACKEND_UPGRADE_REQUIRED')
-        client.mutate.assert_not_called()
-
 
 if __name__=='__main__':unittest.main()

@@ -105,7 +105,6 @@ def main():
         shutil.copy2(ROOT / name, folder / name)
     copy_documentation(folder)
     shutil.copytree(ROOT / "skills", folder / "skills", dirs_exist_ok=True)
-    shutil.copy2(ROOT/'pixel_workbench/resources/FEEDBACK_IMAGE_GUIDE.md',folder/'截图反馈给AI.md')
     included = collect_notices(folder)
     target = ROOT / "dist" / f"pixel-loom-{__version__}-windows-x64.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:

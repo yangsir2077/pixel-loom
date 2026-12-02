@@ -3,7 +3,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 repo = Path(SPECPATH).parent
-datas = [(str(repo / "pixel_workbench" / "resources"), "pixel_workbench/resources")]
+datas = []
 for dependency in ("mcp", "Pillow", "numpy", "jsonschema"):
     datas += copy_metadata(dependency, recursive=True)
 hidden = collect_submodules("pixel_workbench") + ["win32com.client", "pythoncom", "PIL._tkinter_finder"]

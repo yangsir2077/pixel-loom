@@ -41,6 +41,30 @@
             }
           ]
         },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "symmetry": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "axis_x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "axis_y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
         "x": {
           "type": "integer",
           "minimum": -4096,
@@ -87,6 +111,123 @@
       "additionalProperties": false,
       "properties": {
         "op": {
+          "const": "pixels",
+          "type": "string"
+        },
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Stable layer id or unique layer name; defaults to active layer."
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "clip": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "Named region"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "symmetry": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "axis_x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "axis_y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": -4096,
+                "maximum": 4096
+              },
+              {
+                "type": "integer",
+                "minimum": -4096,
+                "maximum": 4096
+              },
+              {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 3,
+                    "maxItems": 4
+                  }
+                ],
+                "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+              }
+            ],
+            "items": false,
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "[x, y, color] pixel entry."
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        }
+      },
+      "required": [
+        "op",
+        "points"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
           "const": "stroke",
           "type": "string"
         },
@@ -120,6 +261,30 @@
               "maxItems": 4
             }
           ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "symmetry": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "axis_x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "axis_y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
         },
         "points": {
           "type": "array",
@@ -209,6 +374,30 @@
               "maxItems": 4
             }
           ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "symmetry": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "axis_x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "axis_y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
         },
         "x1": {
           "type": "integer",
@@ -306,6 +495,30 @@
               "maxItems": 4
             }
           ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "symmetry": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "axis_x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "axis_y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
         },
         "x": {
           "type": "integer",
@@ -407,6 +620,30 @@
             }
           ]
         },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "symmetry": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "axis_x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "axis_y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
         "x": {
           "type": "integer",
           "minimum": -4096,
@@ -507,6 +744,30 @@
             }
           ]
         },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "symmetry": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "axis_x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "axis_y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
         "points": {
           "type": "array",
           "items": {
@@ -599,6 +860,30 @@
             }
           ]
         },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "symmetry": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "axis_x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "axis_y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
         "points": {
           "type": "array",
           "items": {
@@ -688,6 +973,12 @@
             }
           ]
         },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
         "x": {
           "type": "integer",
           "minimum": -4096,
@@ -767,6 +1058,12 @@
               "maxItems": 4
             }
           ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
         }
       },
       "required": [
@@ -811,6 +1108,12 @@
               "maxItems": 4
             }
           ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
         },
         "old_color": {
           "anyOf": [
@@ -1011,6 +1314,12 @@
             }
           ]
         },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
         "color": {
           "anyOf": [
             {
@@ -1035,8 +1344,20 @@
           ],
           "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
         },
+        "mode": {
+          "enum": [
+            "outer",
+            "inner",
+            "selective"
+          ]
+        },
         "diagonal": {
           "type": "boolean"
+        },
+        "darken": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 0.95
         }
       },
       "required": [
@@ -1081,6 +1402,12 @@
               "maxItems": 4
             }
           ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
         },
         "rect": {
           "type": "array",
@@ -1151,6 +1478,451 @@
       "additionalProperties": false,
       "properties": {
         "op": {
+          "const": "gradient",
+          "type": "string"
+        },
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Stable layer id or unique layer name; defaults to active layer."
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "clip": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "Named region"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "colors": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 4
+              }
+            ],
+            "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+          },
+          "minItems": 2,
+          "maxItems": 8
+        },
+        "rect": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 512
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "direction": {
+          "enum": [
+            "vertical",
+            "horizontal",
+            "diagonal",
+            "radial"
+          ]
+        },
+        "dither": {
+          "enum": [
+            "none",
+            "step",
+            "bayer2",
+            "bayer4"
+          ]
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -4096,
+            "maximum": 4096
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 512
+        }
+      },
+      "required": [
+        "op",
+        "colors"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "auto_shade",
+          "type": "string"
+        },
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Stable layer id or unique layer name; defaults to active layer."
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "clip": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "Named region"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "light": {
+          "enum": [
+            "top_left",
+            "top",
+            "top_right",
+            "left",
+            "right"
+          ]
+        },
+        "highlight": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 3,
+              "maxItems": 4
+            }
+          ],
+          "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+        },
+        "shadow": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 3,
+              "maxItems": 4
+            }
+          ],
+          "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+        },
+        "strength": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 0.8
+        },
+        "thickness": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        }
+      },
+      "required": [
+        "op"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "rim_light",
+          "type": "string"
+        },
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Stable layer id or unique layer name; defaults to active layer."
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "clip": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "Named region"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 3,
+              "maxItems": 4
+            }
+          ],
+          "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+        },
+        "secondary_color": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 3,
+              "maxItems": 4
+            }
+          ],
+          "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+        },
+        "mode": {
+          "enum": [
+            "inner_edge",
+            "outer_edge",
+            "cavity_rim"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "all",
+            "left",
+            "right",
+            "top",
+            "bottom",
+            "top_left",
+            "top_right",
+            "bottom_left",
+            "bottom_right"
+          ]
+        },
+        "thickness": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "source_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Stable layer id or unique layer name; defaults to active layer."
+        },
+        "against_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Stable layer id or unique layer name; defaults to active layer."
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -4096,
+            "maximum": 4096
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "falloff_radius": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 512
+        }
+      },
+      "required": [
+        "op",
+        "color"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "cleanup",
+          "type": "string"
+        },
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Stable layer id or unique layer name; defaults to active layer."
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "clip": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "Named region"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "despeckle": {
+          "type": "boolean"
+        },
+        "dejag": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
           "const": "stamp",
           "type": "string"
         },
@@ -1184,6 +1956,30 @@
               "maxItems": 4
             }
           ]
+        },
+        "clip_layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Layer id/name whose nontransparent pixels in the target frame allow painting. Intersects clip or selection."
+        },
+        "symmetry": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "axis_x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
+        },
+        "axis_y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096
         },
         "name": {
           "type": "string",
@@ -1417,7 +2213,8 @@
             "flip_horizontal",
             "flip_vertical",
             "rotate_cw",
-            "rotate_ccw"
+            "rotate_ccw",
+            "rotate"
           ]
         },
         "dx": {
@@ -1429,6 +2226,11 @@
           "type": "integer",
           "minimum": -4096,
           "maximum": 4096
+        },
+        "angle": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360
         },
         "copy": {
           "type": "boolean"
@@ -1674,6 +2476,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 255
+        },
+        "blend_mode": {
+          "enum": [
+            "normal",
+            "multiply",
+            "screen",
+            "overlay",
+            "add"
+          ]
         }
       },
       "required": [
@@ -1768,6 +2579,46 @@
           "minLength": 1,
           "maxLength": 120,
           "description": "Stable layer id or unique layer name; defaults to active layer."
+        }
+      },
+      "required": [
+        "op"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "split_layers",
+          "type": "string"
+        },
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Stable layer id or unique layer name; defaults to active layer."
+        },
+        "mode": {
+          "enum": [
+            "by_luminance",
+            "by_color",
+            "by_components"
+          ]
+        },
+        "max_layers": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 8
+        },
+        "keep_source": {
+          "type": "boolean"
+        },
+        "prefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": ""
         }
       },
       "required": [
@@ -1901,6 +2752,171 @@
         "start",
         "end",
         "after"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "animate_fx",
+          "type": "string"
+        },
+        "effect": {
+          "enum": [
+            "bob",
+            "shake",
+            "swing",
+            "pulse_glow",
+            "flicker",
+            "particles",
+            "squash_stretch"
+          ]
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 64
+        },
+        "start_frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 60000
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": ""
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Stable layer id or unique layer name; defaults to active layer."
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "amplitude": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 16.0
+        },
+        "angle": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 45.0
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 3,
+              "maxItems": 4
+            }
+          ],
+          "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+        },
+        "secondary_color": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 3,
+              "maxItems": 4
+            }
+          ],
+          "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "rect": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 512
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "direction": {
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right",
+            "radial"
+          ]
+        },
+        "phase": {
+          "type": "number",
+          "minimum": -4.0,
+          "maximum": 4.0
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "pivot": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -4096,
+            "maximum": 4096
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "expand": {
+          "type": "boolean"
+        },
+        "sparkle": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "effect"
       ]
     },
     {
@@ -2080,6 +3096,89 @@
       "additionalProperties": false,
       "properties": {
         "op": {
+          "const": "palette_preset",
+          "type": "string"
+        },
+        "name": {
+          "enum": [
+            "default",
+            "pico8",
+            "sweetie16",
+            "dawnbringer16",
+            "endesga32",
+            "gameboy",
+            "grayscale8",
+            "pastel16",
+            "resurrect64"
+          ]
+        },
+        "remap": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "palette_ramp",
+          "type": "string"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 3,
+              "maxItems": 4
+            }
+          ],
+          "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 16
+        },
+        "dark_shift": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "light_shift": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        }
+      },
+      "required": [
+        "op",
+        "color"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
           "const": "palette_lock",
           "type": "string"
         },
@@ -2090,6 +3189,108 @@
       "required": [
         "op",
         "enabled"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "ramp_swap",
+          "type": "string"
+        },
+        "source": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 4
+              }
+            ],
+            "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "target": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 4
+              }
+            ],
+            "description": "Palette index, #RRGGBB/#RRGGBBAA, or [r,g,b,a]. Alpha 0 is transparent."
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Stable layer id or unique layer name; defaults to active layer."
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "update_palette": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "source",
+        "target"
       ]
     },
     {
@@ -2122,71 +3323,6 @@
         },
         "data": {
           "type": "object"
-        }
-      },
-      "required": [
-        "op",
-        "data"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "op": {
-          "const": "quality_policy",
-          "type": "string"
-        },
-        "data": {
-          "type": "object"
-        }
-      },
-      "required": [
-        "op",
-        "data"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "op": {
-          "const": "material_context",
-          "type": "string"
-        },
-        "data": {
-          "anyOf": [
-            {
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "op",
-        "data"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "op": {
-          "const": "character_profile",
-          "type": "string"
-        },
-        "data": {
-          "anyOf": [
-            {
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [

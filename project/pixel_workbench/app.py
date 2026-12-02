@@ -11,9 +11,14 @@ from .bridge import Bridge
 from .paths import WORKSPACE as ROOT, RUNTIME, prepare
 from .service import DocumentService
 from .model import Document, PixelError, hexcolor, integer, rgba, pixels, atomic_json
+from .operations import PAINT_OPS
 
 
-from .ui import DesktopUI, TOOL_INFO, place_dialog, bind_scroll_wheel, dark_titlebar, BG, PANEL, FIELD, EDGE, FG, MUTED, ACCENT, GREEN, FONT, SMALL
+from .ui import (
+    DesktopUI, TOOL_INFO, place_dialog, bind_scroll_wheel, dark_titlebar,
+    BG, PANEL, FIELD, HOVER, ACTIVE_BG, EDGE, EDGE_BRIGHT, FG, MUTED,
+    ACCENT, ACCENT_HOVER, ACCENT_FG, GREEN, DANGER, FONT, SMALL,
+)
 from .workflows import symmetric_ops
 from .messages import user_error
 
@@ -54,20 +59,18 @@ class Editor(DesktopUI):
         self.hover = None
         self.path_points = []
         self.selection_preview = None
-        self.workspace_mode = "preview"
-        self.feedback_draft = None
-        self.feedback_focus = None
+        self.workspace_mode = "manual"
         self._building = True
         self.clipboard_image = None
         self.tag_var = tk.StringVar(value="全部帧")
+        self.canvas_backdrop = tk.StringVar(value="checker")
+        self.blend_mode_var = tk.StringVar(value="normal")
+        self.preset_var = tk.StringVar(value="sweetie16")
         self.thumb_images = []
         self.palette_buttons = []
         self.layer_ids = []
         self.error = None
         self.autosave_job = None
-        self.welcome_window = None
-        self.welcome_job = None
-        self.updates = None
         try:
             self.layout_preferences = json.loads((RUNTIME / "ui-layout.json").read_text(encoding="utf-8"))
             if not isinstance(self.layout_preferences, dict):
@@ -94,45 +97,43 @@ class Editor(DesktopUI):
         self.service.remember_path()
         self.bridge = Bridge()
         self.refresh()
-        self.set_workspace_mode("preview")
-        self.fit_job=root.after(150, self.fit)
-        self.pump_job=root.after(40, self.pump)
+        self.set_workspace_mode("manual")
+        self.fit_job = root.after(150, self.fit)
+        self.pump_job = root.after(40, self.pump)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._shortcuts()
         root.after_idle(lambda: dark_titlebar(root))
-        self.welcome_job = root.after(300, self.show_startup_guide)
-        from .update_ui import UpdateController
-        self.updates = UpdateController(self)
-
-    def show_updates(self):
-        if self.updates is not None:
-            return self.updates.show_dialog()
-
-    def show_startup_guide(self):
-        self.welcome_job = None
-        if self.root.winfo_viewable():
-            self.show_welcome()
-
-    def show_welcome(self):
-        if self.welcome_job:
-            self.root.after_cancel(self.welcome_job)
-            self.welcome_job = None
-        if self.welcome_window and self.welcome_window.dialog.winfo_exists():
-            self.welcome_window.dialog.lift()
-            return self.welcome_window
-        from .welcome import WelcomeDialog
-        self.welcome_window = WelcomeDialog(self)
-        return self.welcome_window
 
     def label(self, parent, text, fg=FG, font=FONT, **kw):
         return tk.Label(parent, text=text, bg=parent.cget("bg"), fg=fg, font=font, **kw)
 
     def button(self, parent, text, command, accent=False, **kw):
-        options = dict(bg=ACCENT if accent else FIELD, fg=BG if accent else FG,
-                       activebackground="#3b4e6d", activeforeground=FG, disabledforeground="#65748a",
-                       relief="flat", bd=0, padx=10, pady=6, cursor="hand2")
+        hover = kw.pop("hover", True)
+        base_bg = ACCENT if accent else FIELD
+        base_fg = ACCENT_FG if accent else FG
+        hover_bg = ACCENT_HOVER if accent else HOVER
+        options = dict(
+            bg=base_bg, fg=base_fg,
+            activebackground=hover_bg, activeforeground=base_fg,
+            disabledforeground="#586780",
+            relief="flat", bd=0,
+            highlightthickness=0 if accent else 1,
+            highlightbackground=base_bg if accent else EDGE,
+            highlightcolor=ACCENT,
+            padx=10, pady=6, cursor="hand2",
+        )
         options.update(kw)
-        return tk.Button(parent, text=text, command=command, **options)
+        btn = tk.Button(parent, text=text, command=command, **options)
+        if hover and "bg" not in kw:
+            def _enter(*_args):
+                if btn.winfo_exists() and str(btn.cget("state")) != "disabled":
+                    btn.config(bg=hover_bg)
+            def _leave(*_args):
+                if btn.winfo_exists() and str(btn.cget("state")) != "disabled":
+                    btn.config(bg=base_bg)
+            btn.bind("<Enter>", _enter, add="+")
+            btn.bind("<Leave>", _leave, add="+")
+        return btn
 
     def _shortcuts(self):
         self.root.bind("<Control-k>", lambda e: self.command_palette())
@@ -153,7 +154,7 @@ class Editor(DesktopUI):
         if isinstance(event.widget, (tk.Entry, tk.Text, tk.Spinbox)) or event.state & 0x4:
             return
         mapping = {"b": "pen", "e": "eraser", "g": "fill", "i": "picker", "l": "line",
-                   "r": "rect", "o": "ellipse", "m": "move", "s": "select", "p": "polygon", "q": "bezier", "a":"feedback_lasso"}
+                   "r": "rect", "o": "ellipse", "m": "move", "s": "select", "p": "polygon", "q": "bezier"}
         if event.keysym.lower() in mapping:
             self.choose_tool(mapping[event.keysym.lower()])
         elif event.keysym.lower() == "f":
@@ -164,7 +165,6 @@ class Editor(DesktopUI):
             self.gesture = self.override = None
             self.path_points = []
             self.selection_preview = None
-            self.feedback_draft = self.feedback_focus = None
             self.apply([{"op": "selection_set"}], "取消选区")
             self.render()
         elif event.keysym == "Return" and self.path_points:
@@ -177,59 +177,65 @@ class Editor(DesktopUI):
             self.select_frame((self.doc.active_frame + (1 if event.keysym == "Right" else -1)) % len(self.doc.durations))
 
     def choose_tool(self, tool):
-        if not self._building:
-            desired="feedback" if tool.startswith("feedback_") else "manual"
-            if self.workspace_mode!=desired:
-                self.set_workspace_mode(desired,choose_default=False)
+        if not self._building and self.workspace_mode != "manual":
+            self.set_workspace_mode("manual", choose_default=False)
         self.tool = tool
         self.path_points = []
         self.selection_preview = None
         self.override = None
         for name, button in self.tool_buttons.items():
-            button.config(bg="#293a53" if name == tool else PANEL, fg=FG,
-                          highlightthickness=0)
+            selected = (name == tool)
+            button.config(
+                bg=ACTIVE_BG if selected else PANEL,
+                fg=ACCENT if selected else FG,
+                highlightthickness=1,
+                highlightbackground=ACCENT if selected else PANEL,
+            )
         if hasattr(self, "tool_name_label"):
             name, key, hint = TOOL_INFO[tool]
             self.tool_name_label.config(text=name)
-            self.tool_hint.config(text=f"{name}"+(f" [{key}]" if key else "")+f"  ·  {hint}")
+            self.tool_hint.config(text=f"{name}" + (f" [{key}]" if key else "") + f"  ·  {hint}")
 
     def set_workspace_mode(self, mode, choose_default=True):
-        if mode not in ("preview","feedback","manual"):
+        if mode not in ("preview", "manual"):
             return
-        if self.workspace_mode=="manual" and mode!="manual":
-            self._last_manual_tab=self.control_notebook.select()
-        playing_frame=self.play_frame if self.playing else None
+        if self.workspace_mode == "manual" and mode != "manual":
+            self._last_manual_tab = self.control_notebook.select()
+        playing_frame = self.play_frame if self.playing else None
         self.stop_play()
-        if playing_frame is not None and playing_frame!=self.doc.active_frame:
+        if playing_frame is not None and playing_frame != self.doc.active_frame:
             self.select_frame(playing_frame)
-        self.gesture=self.override=None
-        self.path_points=[]
-        self.selection_preview=None
-        self.workspace_mode=mode
-        for name,button in self.mode_buttons.items():
-            button.config(bg=FIELD if name==mode else BG,fg=ACCENT if name==mode else MUTED)
+        self.gesture = self.override = None
+        self.path_points = []
+        self.selection_preview = None
+        self.workspace_mode = mode
+        for name, button in self.mode_buttons.items():
+            active = (name == mode)
+            button.config(
+                bg=ACTIVE_BG if active else BG,
+                fg=ACCENT if active else MUTED,
+                font=("Microsoft YaHei UI", 9, "bold") if active else SMALL,
+            )
         for button in self.tool_buttons.values():
             button.grid_remove()
-        if mode=="preview":
+        if mode == "preview":
             self.tool_rail.pack_forget()
         else:
-            self.tool_rail.pack(side="left",fill="y",before=self.editor_panes,padx=(0,6))
-            tools=(["feedback_lasso","feedback_rect","feedback_ellipse"] if mode=="feedback" else
-                   ["pen","eraser","fill","picker","select","move"])
-            for row,name in enumerate(tools):
-                self.tool_buttons[name].grid(row=row,column=0,padx=1,pady=2)
-            self.rail_title.config(text="标记" if mode=="feedback" else "工具")
-            if choose_default and ((mode=="feedback")!=self.tool.startswith("feedback_")):
-                self.choose_tool("feedback_lasso" if mode=="feedback" else "pen")
-        if mode=="manual":
+            self.tool_rail.pack(side="left", fill="y", before=self.editor_panes, padx=(0, 6))
+            for row, name in enumerate(["pen", "eraser", "fill", "picker", "select", "move"]):
+                self.tool_buttons[name].grid(row=row, column=0, padx=1, pady=2)
+            self.rail_title.config(text="工具")
+            if choose_default and self.tool not in TOOL_INFO:
+                self.choose_tool("pen")
+        if mode == "manual":
             if not self.editor_dock.winfo_manager():
                 width = self.layout_size("dock_width", 310, 260, 520)
                 self.editor_panes.add(self.editor_dock, minsize=260, width=width, stretch="never")
             if not self.canvas_settings.winfo_manager():
-                self.canvas_settings.pack(fill="x",before=self.canvas)
+                self.canvas_settings.pack(fill="x", before=self.canvas)
             self.edit_controls.pack(side="left")
-            self.tool_more.pack(fill="x",pady=6)
-            self.control_notebook.select(getattr(self,"_last_manual_tab",self.manual_tab))
+            self.tool_more.pack(fill="x", pady=6)
+            self.control_notebook.select(getattr(self, "_last_manual_tab", self.manual_tab))
         else:
             if self.editor_dock.winfo_manager():
                 self.layout_preferences["dock_width"] = self.editor_dock.winfo_width()
@@ -237,10 +243,9 @@ class Editor(DesktopUI):
             self.edit_controls.pack_forget()
             self.canvas_settings.pack_forget()
             self.tool_more.pack_forget()
-        self.feedback_panel.show_mode(mode)
-        self.canvas.config(cursor="arrow" if mode=="preview" else "crosshair")
-        if mode=="preview":
-            self.tool_hint.config(text="Space 播放 / 暂停    ← → 逐帧    A 截图反馈    F 适应画布")
+        self.canvas.config(cursor="arrow" if mode == "preview" else "crosshair")
+        if mode == "preview":
+            self.tool_hint.config(text="Space 播放 / 暂停    ← → 逐帧    F 适应画布")
         self.render()
 
     def layout_size(self, key, default, minimum, maximum):
@@ -259,11 +264,12 @@ class Editor(DesktopUI):
         except OSError:
             pass  # Layout preferences must never prevent editing or saving artwork.
 
-    def apply(self, ops, label, source="手动"):
+    def apply(self, ops, label, source="手动", *, expected_revision=None, expected_document_id=None):
         self.stop_play()
         try:
             size = (self.doc.width, self.doc.height)
-            self.doc.apply(ops, label=label, source=source)
+            self.doc.apply(ops, label=label, source=source, expected_revision=expected_revision,
+                           expected_document_id=expected_document_id)
             if all(op["op"] in ("select", "selection_set") for op in ops):
                 self.sync_service()
                 self.status_label.config(text=label, fg=MUTED)
@@ -276,6 +282,13 @@ class Editor(DesktopUI):
         except (PixelError, ValueError, KeyError) as exc:
             self.status_label.config(text=user_error(exc), fg="#f19493")
             return False
+
+    def finish_paint(self, op, label, *, expected_revision=None, expected_document_id=None):
+        ops = symmetric_ops(op, self.doc.width, self.doc.height, self.symmetry_mode())
+        revision = self.doc.revision if expected_revision is None else expected_revision
+        doc_id = self.doc.id if expected_document_id is None else expected_document_id
+        if not self.apply(ops, label, expected_revision=revision, expected_document_id=doc_id):
+            self.render()
 
     def changed(self, label="已更新"):
         self.dirty = self.doc.fingerprint() != self.saved_fingerprint
@@ -299,9 +312,11 @@ class Editor(DesktopUI):
             self.service.doc = self.doc
             self.service.path = self.path
             self.service.saved_fingerprint = self.saved_fingerprint
-            self.service.view = {"playing": self.playing, "playback_rate": self.playback_rate,
-                                 "gesture_active": bool(self.gesture or self.path_points or
-                                     getattr(getattr(self,'material_window',None),'brush',None))}
+            self.service.view = {
+                "playing": self.playing,
+                "playback_rate": self.playback_rate,
+                "gesture_active": bool(self.gesture or self.path_points),
+            }
 
     def refresh(self):
         self.color_index = min(self.color_index, len(self.doc.palette) - 1)
@@ -310,6 +325,8 @@ class Editor(DesktopUI):
         self.tab_label.config(text=f"{self.doc.width} × {self.doc.height} px  ·  {len(self.doc.layers)} 图层")
         self.duration_var.set(self.doc.durations[self.doc.active_frame])
         self.opacity_var.set(self.doc.layer().opacity)
+        if hasattr(self, "blend_mode_var"):
+            self.blend_mode_var.set(self.doc.layer().blend_mode)
         duration = self.doc.durations[self.doc.active_frame]
         self.timing_hint.config(text=f"{sum(self.doc.durations)/1000:.2f}s · {1000/duration:.1f} FPS")
         self.root.title(f"{self.doc.name}{star} — Pixel Loom · 像素织机")
@@ -322,18 +339,12 @@ class Editor(DesktopUI):
         self.refresh_events()
         self.refresh_tags()
         self.refresh_projects()
-        if hasattr(self,"feedback_panel"):
-            self.feedback_panel.refresh()
-        if hasattr(self,"service") and hasattr(self,"quality_label"):
-            review=self.service.quality.summary(self.doc)
-            labels={"pending":"待检查与 AI 看图复核","stale":"作品已修改，待复查","passed":"AI 自检通过", "needs_changes":"需修改后复查","uncertain":"尚未确认合格","partial":"部分动作已通过，图集待复核"}
-            scope=review.get("scope",{})
-            prefix=(scope["tag"]+" · ") if scope.get("tag") else ""
-            self.quality_label.config(text="自检："+prefix+labels[review["status"]],fg=GREEN if review["status"]=="passed" else ACCENT)
 
     def refresh_view(self):
         self.duration_var.set(self.doc.durations[self.doc.active_frame])
         self.opacity_var.set(self.doc.layer().opacity)
+        if hasattr(self, "blend_mode_var"):
+            self.blend_mode_var.set(self.doc.layer().blend_mode)
         duration = self.doc.durations[self.doc.active_frame]
         self.timing_hint.config(text=f"{sum(self.doc.durations)/1000:.2f}s · {1000/duration:.1f} FPS")
         self.render()
@@ -365,7 +376,14 @@ class Editor(DesktopUI):
         for i, button in enumerate(self.palette_buttons):
             button.config(highlightbackground=ACCENT if i == self.color_index else PANEL,
                           highlightcolor=ACCENT if i == self.color_index else PANEL)
-        self.color_label.config(text=f"#{self.color_index:02d}  {self.doc.palette[self.color_index].upper()}  {'● 约束开' if self.doc.strict_palette else '约束关'}")
+        cur_hex = self.doc.palette[self.color_index]
+        cur_rgba = rgba(cur_hex)
+        swatch_bg = cur_hex[:7] if cur_rgba[3] else FIELD
+        if hasattr(self, "active_color_chip"):
+            self.active_color_chip.config(bg=swatch_bg, highlightbackground=ACCENT if cur_rgba[3] else MUTED)
+        if hasattr(self, "palette_swatch_preview"):
+            self.palette_swatch_preview.config(bg=swatch_bg)
+        self.color_label.config(text=f"#{self.color_index:02d}  {cur_hex.upper()}  {'● 严控' if self.doc.strict_palette else '· 自由'}")
 
     def select_color(self, index):
         self.color_index = index
@@ -387,7 +405,8 @@ class Editor(DesktopUI):
         self.layer_ids = []
         for layer in reversed(self.doc.layers):
             self.layer_ids.append(layer.id)
-            self.layers_widget.insert("end", f"{'●' if layer.visible else '○'}  {'▣' if layer.locked else '  '}  {layer.name}")
+            mode_tag = f"  [{layer.blend_mode}]" if layer.blend_mode != "normal" else ""
+            self.layers_widget.insert("end", f"{'●' if layer.visible else '○'}  {'▣' if layer.locked else '  '}  {layer.name}{mode_tag}")
             if layer.id == self.doc.active_layer:
                 self.layers_widget.selection_set(len(self.layer_ids) - 1)
                 self.layers_widget.activate(len(self.layer_ids) - 1)
@@ -524,7 +543,7 @@ class Editor(DesktopUI):
         if self.tool == "polygon":
             op["filled"] = self.filled.get()
         self.path_points = []
-        self.apply(symmetric_ops(op, self.doc.width, self.doc.height, self.symmetry_mode()), "绘制多边形" if self.tool == "polygon" else "绘制贝塞尔曲线")
+        self.finish_paint(op, "绘制多边形" if self.tool == "polygon" else "绘制贝塞尔曲线")
 
     def refresh_tags(self):
         if not hasattr(self, "tag_menu"):
@@ -575,10 +594,6 @@ class Editor(DesktopUI):
             self.button(frame, "删除分组", lambda: (self.apply([{"op": "tag_delete", "name": name.get()}], "删除动作分组"), dialog.destroy())).grid(row=5, column=0)
         place_dialog(dialog, self.root, 530, 380)
 
-    def workflow_dialog(self):
-        from .workflow_ui import show
-        return show(self)
-
     def help_dialog(self):
         dialog = tk.Toplevel(self.root)
         dialog.title("Pixel Loom · 使用指南与恢复")
@@ -587,7 +602,7 @@ class Editor(DesktopUI):
         dialog.transient(self.root)
         text = tk.Text(dialog, bg=PANEL, fg=FG, wrap="word", relief="flat", padx=20, pady=18)
         text.pack(fill="both", expand=True)
-        text.insert("end", "可视化工作台\n右侧分为“图层”“调色”“操作”；图层独立滚动，颜色单独查看。“操作”提供起伏、往返、批量时长、范围复制和描边，可先预览再应用。\nCtrl+K 搜索命令；F 适应画布；对称开关提供左右、上下和四向绘画。\n\n手动绘画\nB 铅笔 / E 橡皮 / G 填充 / S 选区 / M 移动\nP 多边形：逐点单击，Enter 或右键完成\nQ 曲线：放置 3 或 4 个控制点，Enter 完成\nCtrl+C/X/V 复制、剪切、粘贴选区；Esc 取消。\n\n动画\n复制帧后修改局部；动作分组可定义待机、走路、攻击和循环方向。\n右键图层列表可复制、向下合并和调整不透明度。\n\nAI / MCP\n连接后先调用 pixel_onboard。工具自带参数结构，pixel_help 提供示例。\n用 pixel_validate 预看修改，用 pixel_contact_sheet 对照多帧。\n\n文件\n工程为 .pixloom；透明 PNG / 精灵表+JSON / GIF 可以导出。\n" +
+        text.insert("end", "可视化工作台\n右侧分为“图层”“调色”“操作”；图层独立滚动，颜色单独查看。“操作”提供起伏、往返、批量时长、范围复制和描边，可先预览再应用。\nCtrl+K 搜索命令；F 适应画布；对称开关提供左右、上下和四向绘画。\n\n手动绘画\nB 铅笔 / E 橡皮 / G 填充 / S 选区 / M 移动\nP 多边形：逐点单击，Enter 或右键完成\nQ 曲线：放置 3 或 4 个控制点，Enter 完成\nCtrl+C/X/V 复制、剪切、粘贴选区；Esc 取消。\n\n动画\n复制帧后修改局部；动作分组可定义待机、走路、攻击和循环方向。\n右键图层列表可复制、向下合并和调整不透明度。\n\nAI / MCP & CLI\n连接后使用 pixel_canvas / pixel_draw / pixel_pixelize / pixel_preview / pixel_export；\n默认关闭严格色板锁，可直接传入任意 #RRGGBB 或加载内置经典色板。\n独立 CLI 支持 pixelize、render、draw、export 等无窗口直接出图。\n\n文件\n工程为 .pixloom；透明 PNG / 精灵表+JSON / GIF 可以导出。\n" +
                     f"\n默认工作间：{ROOT}\n恢复目录：{RUNTIME / 'recovery'}\n\n可用下方按钮选择恢复副本；打开前会提示保存当前修改。")
         text.config(state="disabled")
         row = tk.Frame(dialog, bg=PANEL, padx=14, pady=10)
@@ -628,7 +643,7 @@ class Editor(DesktopUI):
                 self.frame_buttons.append(button)
         for i, duration in enumerate(self.doc.durations):
             if i in invalid or self.thumb_images[i] is None:
-                image = self.doc.preview(i, scale=1)
+                image = self.doc.preview(i, scale=1, backdrop="dark")
                 ratio = min(52/image.width, 46/image.height)
                 image = image.resize((max(1, int(image.width*ratio)), max(1, int(image.height*ratio))), Image.Resampling.NEAREST)
                 self.thumb_images[i] = ImageTk.PhotoImage(image)
@@ -643,8 +658,10 @@ class Editor(DesktopUI):
 
     def refresh_playhead(self, frame, reveal=False):
         for i, button in enumerate(self.frame_buttons):
-            button.config(bg="#354b70" if i == frame else FIELD,
-                          highlightbackground=ACCENT if i == frame else FIELD)
+            active = (i == frame)
+            button.config(bg=ACTIVE_BG if active else "#141b29",
+                          fg=ACCENT if active else FG,
+                          highlightbackground=ACCENT if active else EDGE)
         identity = self.doc.id, frame
         if not reveal and getattr(self, "_timeline_revealed", None) == identity:
             return
@@ -707,24 +724,25 @@ class Editor(DesktopUI):
                 op = {"op": self.tool, "points": self.path_points, "color": self.color_index, "size": self.stroke_size.get()}
                 if self.tool == "polygon":
                     op["filled"] = self.filled.get()
-                patch = doc.layer().cels[current_frame].copy()
-                for mirrored in symmetric_ops(op, doc.width, doc.height, self.symmetry_mode()):
-                    doc.draw_on(patch, mirrored)
-                if doc.selection:
-                    x, y, w, h = doc.selection
-                    clipped = doc.layer().cels[current_frame].copy()
-                    clipped.paste(patch.crop((x, y, x+w, y+h)), (x, y))
-                    patch = clipped
+                patch = doc.layer().cels[current_frame]
+                for mirrored in symmetric_ops(self._paint_op(op), doc.width, doc.height, self.symmetry_mode()):
+                    patch = doc.painted_cel(patch, mirrored, current_frame)
                 override = (doc.active_layer, patch)
             except (ValueError, tk.TclError):
                 pass
         image = doc.composite(current_frame, override=override)
-        checker = Image.new("RGBA", image.size, "#292f3a")
-        draw = ImageDraw.Draw(checker)
-        for y in range(0, doc.height, 4):
-            for x in range(0, doc.width, 4):
-                if (x // 4 + y // 4) % 2:
-                    draw.rectangle((x, y, x + 3, y + 3), fill="#343c49")
+        bg_mode = self.canvas_backdrop.get() if hasattr(self, "canvas_backdrop") else "checker"
+        if bg_mode == "dark":
+            checker = Image.new("RGBA", image.size, "#141a29")
+        elif bg_mode == "light":
+            checker = Image.new("RGBA", image.size, "#dfe6f0")
+        else:
+            checker = Image.new("RGBA", image.size, "#1d2330")
+            draw = ImageDraw.Draw(checker)
+            for y in range(0, doc.height, 4):
+                for x in range(0, doc.width, 4):
+                    if (x // 4 + y // 4) % 2:
+                        draw.rectangle((x, y, x + 3, y + 3), fill="#252d3d")
         if self.onion.get() and current_frame > 0:
             ghost = doc.composite(current_frame - 1)
             tinted = Image.new("RGBA", image.size, "#db86a2")
@@ -743,7 +761,8 @@ class Editor(DesktopUI):
         oy = (height - display.height) // 2 + self.pan[1]
         self.origin = (ox, oy)
         self.canvas.delete("all")
-        self.canvas.create_rectangle(ox - 1, oy - 1, ox + display.width, oy + display.height, outline="#5a6578")
+        self.canvas.create_rectangle(ox + 3, oy + 4, ox + display.width + 5, oy + display.height + 6, fill="#05070c", outline="")
+        self.canvas.create_rectangle(ox - 1, oy - 1, ox + display.width, oy + display.height, outline=EDGE_BRIGHT)
         self.canvas.create_image(ox, oy, image=self.photo, anchor="nw")
         if self.show_grid.get() and self.zoom >= 8:
             for x in range(1, doc.width):
@@ -784,8 +803,6 @@ class Editor(DesktopUI):
         self.preview_info.config(text=f"{doc.width} × {doc.height}  ·  {len(doc.palette)} 色")
         self.zoom_label.config(text=f"{self.zoom * 100:.0f}%")
         self.coordinates_label.config(text=f"{self.zoom * 100:.0f}%  ·  帧 {current_frame + 1}  ·  r{doc.revision}")
-        from .feedback_ui import draw_annotations
-        draw_annotations(self)
 
     def pixel_at(self, event, clamp=False):
         x = int((event.x - self.origin[0]) // self.zoom)
@@ -811,16 +828,10 @@ class Editor(DesktopUI):
         self.stop_play()
         if playing_frame is not None and playing_frame!=self.doc.active_frame:
             self.select_frame(playing_frame)
-        if self.workspace_mode=="preview":
+        if self.workspace_mode == "preview":
             return
         point = self.pixel_at(event)
         if point is None:
-            return
-        if self.workspace_mode=="feedback":
-            self.feedback_focus=None
-            self.gesture={"points":[point],"tool":self.tool,"annotation":True,
-                          "document_id":self.doc.id,"revision":self.doc.revision}
-            self.render()
             return
         if self.tool == "picker":
             return self.pick(event)
@@ -836,9 +847,9 @@ class Editor(DesktopUI):
                 self.render()
             return
         if self.tool == "fill":
-            self.apply([{"op": "fill", "x": point[0], "y": point[1], "color": self.color_index}], "油漆桶填充")
+            self.finish_paint({"op": "fill", "x": point[0], "y": point[1], "color": self.color_index}, "油漆桶填充")
             return
-        self.gesture = {"points": [point], "tool": self.tool, "revision": self.doc.revision,
+        self.gesture = {"points": [point], "tool": self.tool, "revision": self.doc.revision, "document_id": self.doc.id,
                         "layer": self.doc.active_layer, "frame": self.doc.active_frame}
         self.update_gesture()
 
@@ -868,16 +879,13 @@ class Editor(DesktopUI):
         return dict(base, op="translate", dx=last[0] - first[0], dy=last[1] - first[1])
 
     def update_gesture(self):
-        if self.gesture and self.gesture.get("annotation"):
-            self.render()
-            return
         try:
             op = self.gesture_op()
             if op["op"] == "selection_set":
                 self.selection_preview = op["rect"]
                 self.render()
                 return
-            image = self.doc.layer(self.gesture["layer"]).cels[self.gesture["frame"]].copy()
+            image = self.doc.layer(self.gesture["layer"]).cels[self.gesture["frame"]]
             if op["op"] == "region_transform":
                 temporary = Document.from_dict(self.doc.to_dict())
                 temporary.execute(op)
@@ -885,12 +893,7 @@ class Editor(DesktopUI):
                 self.selection_preview = temporary.selection
             else:
                 for mirrored in symmetric_ops(op, self.doc.width, self.doc.height, self.symmetry_mode()):
-                    self.doc.draw_on(image, mirrored)
-                if "clip" in op:
-                    x, y, w, h = op["clip"]
-                    clipped = self.doc.layer(self.gesture["layer"]).cels[self.gesture["frame"]].copy()
-                    clipped.paste(image.crop((x, y, x + w, y + h)), (x, y))
-                    image = clipped
+                    image = self.doc.painted_cel(image, mirrored, self.gesture["frame"])
             self.override = (self.gesture["layer"], image)
             self.render()
         except (PixelError, ValueError, tk.TclError) as exc:
@@ -907,27 +910,14 @@ class Editor(DesktopUI):
         if not self.gesture:
             return
         self.pointer_drag(event)
-        if self.gesture.get("annotation"):
-            gesture,self.gesture=self.gesture,None
-            if gesture["document_id"]!=self.doc.id or gesture["revision"]!=self.doc.revision:
-                self.status_label.config(text="画面已更新，请在当前画面重新圈选。",fg="#ffb887")
-                self.render()
-                return
-            from .feedback_ui import annotation_shape
-            self.feedback_draft=annotation_shape(gesture["tool"],gesture["points"])
-            self.feedback_draft_frame=self.doc.active_frame
-            self.feedback_panel.update_mark()
-            self.render()
-            self.status_label.config(text="已标记位置 · 点击“截图并复制”，再粘贴到 AI 对话框。",fg=GREEN)
-            return
         try:
             op = self.gesture_op()
             revision = self.gesture["revision"]
+            doc_id = self.gesture.get("document_id", self.doc.id)
             self.gesture = self.override = None
             self.selection_preview = None
-            self.doc.apply(symmetric_ops(op, self.doc.width, self.doc.height, self.symmetry_mode()),
-                           label="手绘 · " + self.tool, expected_revision=revision, source="手动")
-            self.changed("手绘修改已记录，可撤销")
+            self.finish_paint(op, "手绘 · " + TOOL_INFO[self.tool][0], expected_revision=revision,
+                              expected_document_id=doc_id)
         except (PixelError, ValueError, tk.TclError) as exc:
             self.gesture = self.override = None
             self.render()
@@ -972,14 +962,7 @@ class Editor(DesktopUI):
     def select_frame(self, frame):
         self.stop_play()
         if frame != self.doc.active_frame:
-            cleared=False
-            if self.feedback_draft and self.feedback_panel.scope.get()=="当前帧" and frame!=getattr(self,"feedback_draft_frame",self.doc.active_frame):
-                self.feedback_draft=None
-                self.feedback_panel.update_mark()
-                cleared=True
             self.apply([{"op": "select", "frame": frame}], "选择动画帧")
-            if cleared:
-                self.feedback_panel.notice.config(text="已切换帧，请在这一帧重新标记位置。",fg="#ffb887")
 
     def set_duration(self):
         value = simpledialog.askinteger("帧时长", "当前帧时长（毫秒，16–60000）：", parent=self.root,
@@ -1053,14 +1036,24 @@ class Editor(DesktopUI):
 
     def undo(self):
         self.stop_play()
-        if self.doc.undo():
+        try:
+            changed = self.doc.undo()
+        except PixelError as exc:
+            self.status_label.config(text=user_error(exc), fg="#f19493")
+            return
+        if changed:
             self.sync_service()
             self.service.restore_reference()
             self.changed("已撤销")
 
     def redo(self):
         self.stop_play()
-        if self.doc.redo():
+        try:
+            changed = self.doc.redo()
+        except PixelError as exc:
+            self.status_label.config(text=user_error(exc), fg="#f19493")
+            return
+        if changed:
             self.sync_service()
             self.service.restore_reference()
             self.changed("已重做")
@@ -1090,7 +1083,6 @@ class Editor(DesktopUI):
         self.gesture = self.override = None
         self.path_points = []
         self.selection_preview = None
-        self.feedback_draft = self.feedback_focus = None
         self.sync_service()
         self.service.restore_reference()
         self.service.remember_path()
@@ -1158,12 +1150,12 @@ class Editor(DesktopUI):
         frame = tk.Frame(dialog, bg=PANEL, padx=20, pady=18)
         frame.pack(fill="both", expand=True)
         self.label(frame, "本地 AI 服务已就绪", font=("Microsoft YaHei UI", 14, "bold")).pack(anchor="w")
-        self.label(frame, "首次在客户端添加以下 MCP 配置；接入后 AI 读取 pixel_onboard 即可使用，无需在软件内开启。", MUTED,SMALL,wraplength=760).pack(anchor="w", pady=(6, 12))
+        self.label(frame, "首次在客户端添加以下 MCP 配置；接入后即可直接用 pixel_canvas / pixel_draw / pixel_pixelize 绘图，未打开窗口时自动无头运行。", MUTED,SMALL,wraplength=760).pack(anchor="w", pady=(6, 12))
         text = tk.Text(frame, bg=BG, fg=FG, wrap="word", relief="flat", padx=12, pady=12, font=("Consolas", 10))
         text.pack(fill="both", expand=True)
         lines = ["Codex config.toml", "", config["codex"], "Claude Desktop / other stdio hosts", "",
-                 json.dumps(config["claude"], ensure_ascii=False, indent=2), "", "Start with pixel_onboard.",
-                 "Read state -> validate -> edit -> inspect -> save -> export.", "", "Workspace: " + str(ROOT)]
+                 json.dumps(config["claude"], ensure_ascii=False, indent=2), "", "Tools: pixel_canvas, pixel_draw, pixel_pixelize, pixel_preview, pixel_export, pixel_palettes.",
+                 "Workspace: " + str(ROOT)]
         text.insert("end", "\n".join(lines))
         text.config(state="disabled")
         row = tk.Frame(frame, bg=PANEL)
@@ -1200,74 +1192,53 @@ class Editor(DesktopUI):
         self.dirty = self.service.dirty
 
     def _reset_service_document_view(self, close_dialogs=False):
-        self.gesture=self.override=None
-        self.path_points=[]
-        self.selection_preview=None
-        self.feedback_draft=self.feedback_focus=None
+        self.gesture = self.override = None
+        self.path_points = []
+        self.selection_preview = None
         if close_dialogs:
-            for name in ('quality_window','reference_window','material_window'):
-                window=getattr(self,name,None)
-                if window and window.dialog.winfo_exists():window.dialog.destroy()
+            window = getattr(self, "reference_window", None)
+            if window and window.dialog.winfo_exists():
+                window.dialog.destroy()
 
     def dispatch(self, method, path, query, payload):
         self.sync_service()
-        material=getattr(self,'material_window',None)
-        replacing=method=='POST' and (path in ('/new','/open','/import','/redraw/begin') or
-            path=='/generation' and payload.get('action')=='apply' or
-            path=='/projects' and payload.get('action') in ('new','fork','switch','restore','use_version','remove','close'))
-        if (replacing or method=='POST' and path=='/shutdown') and material and material.dialog.winfo_exists() and material.draft_changed:
-            raise PixelError('Apply or restore the pending material preview before switching projects.',code='MATERIAL_DRAFT_PENDING')
-        if method=='POST' and path=='/material' and payload.get('action') in ('apply','clear') and material and material.dialog.winfo_exists() and material.draft_changed and (
-            payload.get('action')=='clear' or payload.get('preview_id')!=material.pending):
-            raise PixelError('A different human material draft is pending; do not replace it.',code='MATERIAL_DRAFT_PENDING')
-        if method=='POST' and path=='/material/present':
-            self.service.materials.ticket(self.doc,payload.get('preview_id'))
-            self.root.deiconify()
-            self.root.lift()
-            return self.material_dialog().present(payload['preview_id']), 'application/json; charset=utf-8'
         if method == "POST" and path == "/activate":
             self.root.deiconify()
             self.root.lift()
             self.root.focus_force()
             return {"ok": True, **self.service.state()}, "application/json; charset=utf-8"
-        if method=="POST" and path=="/review/present":
-            self.service.quality.ticket(payload["review_id"],self.doc)
-            window=self.quality_dialog(payload["review_id"])
-            self.root.deiconify()
-            window.dialog.lift()
-            return {"ok":True,"presented":True,"playing":window.playing,"review_id":payload["review_id"]},"application/json; charset=utf-8"
-        read_only_preview = path in ("/task", "/art/board", "/validate", "/reference/preview", "/reference/cutout/preview", "/review/evidence", "/motion/check") or (
-            path=='/material' and payload.get('action','status') in ('status','preview','export')) or (
-            path=='/generation' and payload.get('action','request') in ('request','preview')) or (
-            path == '/reference/cutout' and payload.get('action') == 'export') or (
-            path == '/storage' and payload.get('action','status') in ('status','plan')) or (
-            path == "/character" and payload.get("action", "status") in ("status", "save")) or (
-            path=="/feedback" and payload.get("action") in ("list","inspect")) or (
-            path=='/projects' and payload.get('action','list') in ('list','deleted','closed','versions','compare','version_preview'))
+        read_only_preview = path in ("/validate", "/reference/preview", "/reference/cutout/preview") or (
+            path == "/reference/cutout" and payload.get("action") == "export"
+        ) or (
+            path == "/pixelize" and not payload.get("apply", True)
+        ) or (
+            path == "/projects" and payload.get("action", "list") in ("list", "deleted", "closed", "versions", "compare", "version_preview")
+        )
         view_only = path == "/command" and bool(payload.get("ops")) and all(
-            op.get("op") in ("select", "selection_set") for op in payload["ops"])
+            op.get("op") in ("select", "selection_set") for op in payload["ops"]
+        )
         if method == "POST" and not read_only_preview:
             self.stop_play()
             self.sync_service()
-        previous_identity=(self.doc.id,self.path)
+        previous_identity = (self.doc.id, self.path)
         try:
             response = self.service.dispatch(method, path, query, payload)
         except (OSError, ValueError, RuntimeError):
-            # A switch can succeed before persistence fails. Do not let the next
-            # sync_service() silently restore the old GUI document over that work.
-            if (self.service.doc.id,self.service.path)!=previous_identity:
+            if (self.service.doc.id, self.service.path) != previous_identity:
                 self._accept_service_document()
                 self._reset_service_document_view(close_dialogs=True)
                 self.refresh()
                 self.fit()
-                self.status_label.config(text='MCP · 文档已切换，后续操作失败；请检查并保存当前作品',fg=MUTED)
+                self.status_label.config(text="MCP · 文档已切换，后续操作失败；请检查并保存当前作品", fg=MUTED)
             raise
         self._accept_service_document()
-        switched=method=='POST' and (path in ('/new','/open','/import','/redraw/begin') or
-                 path=='/generation' and payload.get('action')=='apply' and (self.doc.id,self.path)!=previous_identity or
-                 path == '/projects' and ((self.doc.id,self.path)!=previous_identity or payload.get('action')=='use_version'))
+        switched = method == "POST" and (
+            path in ("/new", "/open", "/import", "/redraw/begin")
+            or (path == "/pixelize" and payload.get("apply", True))
+            or (path == "/projects" and ((self.doc.id, self.path) != previous_identity or payload.get("action") == "use_version"))
+        )
         if switched:
-            self._reset_service_document_view(close_dialogs=path in ('/projects','/generation'))
+            self._reset_service_document_view(close_dialogs=path == "/projects")
         if method == "POST" and not read_only_preview:
             if view_only:
                 self.refresh_view()
@@ -1281,23 +1252,23 @@ class Editor(DesktopUI):
         return response
 
     def pump(self):
-        self.pump_job=None
+        self.pump_job = None
         self.bridge.pump(self.dispatch)
-        self.pump_job=self.root.after(40, self.pump)
+        self.pump_job = self.root.after(40, self.pump)
 
     def close(self):
         if not self.can_replace():
             return
         self.save_ui_layout()
-        if self.updates is not None:
-            self.updates.close()
         self.stop_play()
-        for name in ('fit_job','pump_job','autosave_job','welcome_job','project_reveal_job','frame_reveal_job'):
-            job=getattr(self,name,None)
+        for name in ("fit_job", "pump_job", "autosave_job", "project_reveal_job", "frame_reveal_job"):
+            job = getattr(self, name, None)
             if job:
-                try:self.root.after_cancel(job)
-                except tk.TclError:pass
-            setattr(self,name,None)
+                try:
+                    self.root.after_cancel(job)
+                except tk.TclError:
+                    pass
+            setattr(self, name, None)
         self.autosave()
         self.bridge.close()
         self.root.destroy()

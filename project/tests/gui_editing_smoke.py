@@ -139,10 +139,6 @@ def main():
 
             # Nested layer scrolling must reach all 64 layers without scrolling the dock.
             # Map native widgets so visibility/scrollbar and Listbox.see are exercised.
-            if editor.welcome_job:
-                root.after_cancel(editor.welcome_job)
-                editor.welcome_job = None
-            editor.updates.preferences["check_on_startup"] = False
             root.deiconify()
             fresh()
             base_layer = editor.doc.active_layer

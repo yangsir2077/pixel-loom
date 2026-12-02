@@ -15,8 +15,6 @@ def main():
         root=tk.Tk()
         root.withdraw()
         editor=Editor(root)
-        root.after_cancel(editor.welcome_job)
-        editor.welcome_job=None
         errors=[]
         root.report_callback_exception=lambda *args:errors.append(str(args[1]))
         try:

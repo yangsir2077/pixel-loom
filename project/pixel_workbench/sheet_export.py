@@ -15,13 +15,14 @@ FORMAT_LABELS = {'原生 JSON':'native','Aseprite JSON · Hash':'aseprite_hash',
 
 
 def export_paths(path, kind='sheet', sheet_format='native'):
-    if kind not in ('png','sheet','gif') or sheet_format not in SHEET_FORMATS:
-        raise PixelError('Unknown export kind or sheet_format',details={'kinds':['png','sheet','gif'],'sheet_formats':list(SHEET_FORMATS)})
-    if kind!='sheet' and sheet_format!='native':
-        raise PixelError('sheet_format applies only to kind=sheet; PNG/GIF use native.',details={'sheet_formats':list(SHEET_FORMATS)})
-    path=Path(path)
-    return [path,*([path.with_suffix('.json')] if kind=='sheet' else []),
-            *([path.with_suffix('.tres')] if kind=='sheet' and sheet_format=='godot' else [])]
+    kinds = ('png', 'sheet', 'gif', 'webp', 'apng')
+    if kind not in kinds or sheet_format not in SHEET_FORMATS:
+        raise PixelError('Unknown export kind or sheet_format', details={'kinds': list(kinds), 'sheet_formats': list(SHEET_FORMATS)})
+    if kind != 'sheet' and sheet_format != 'native':
+        raise PixelError('sheet_format applies only to kind=sheet; PNG/GIF/WebP/APNG use native.', details={'sheet_formats': list(SHEET_FORMATS)})
+    path = Path(path)
+    return [path, *([path.with_suffix('.json')] if kind == 'sheet' else []),
+            *([path.with_suffix('.tres')] if kind == 'sheet' and sheet_format == 'godot' else [])]
 
 
 def check_sidecars(path, kind, sheet_format):
@@ -30,9 +31,21 @@ def check_sidecars(path, kind, sheet_format):
             code='EXPORT_SIDECAR_CONFLICT',recovery='Do not leave an older .tres referencing a replaced atlas; use another filename or the Godot format.')
 
 
+def _tag_loop(doc, tag=None):
+    """Read legacy quality_policy loop preference if stored, otherwise default True."""
+    policy = doc._legacy_metadata.get("quality_policy") if hasattr(doc, "_legacy_metadata") else None
+    if isinstance(policy, dict):
+        if tag is not None:
+            tag_pol = (policy.get("tag_policies") or {}).get(tag)
+            if isinstance(tag_pol, dict) and "loop" in tag_pol:
+                return bool(tag_pol["loop"])
+        if "loop" in policy:
+            return bool(policy["loop"])
+    return True
+
+
 def aseprite_data(doc, path, metadata, exported_tags, size, array=False, tag=None):
     """Mirror Aseprite's untrimmed JSON_HASH/JSON_ARRAY fields, in exported source order."""
-    from .quality import effective_policy
     frames=[]
     for item in metadata:
         w,h=item['width'],item['height']
@@ -44,7 +57,7 @@ def aseprite_data(doc, path, metadata, exported_tags, size, array=False, tag=Non
         if tag is not None and item['name']!=tag:continue
         entry={'name':item['name'],'from':item['start'],'to':item['end'],'direction':item['direction']}
         # Aseprite's exporter writes repeat as a string, and omits unlimited repetition.
-        if not effective_policy(doc,item['name'])['loop']:entry['repeat']='1'
+        if not _tag_loop(doc, item['name']):entry['repeat']='1'
         tags.append(entry)
     return {'frames':frames if array else {f['filename']:{k:v for k,v in f.items() if k!='filename'} for f in frames},
         'meta':{'app':'https://github.com/yangsir2077/pixel-loom','version':__version__,
@@ -53,14 +66,13 @@ def aseprite_data(doc, path, metadata, exported_tags, size, array=False, tag=Non
 
 def godot_resource(doc, path, metadata, tag=None):
     """Godot 4 text resource. Relative PNG reference survives moving the whole bundle."""
-    from .quality import effective_policy
     quoted=lambda value:json.dumps(value,ensure_ascii=False)
     mapping={item['source_index']:item['index'] for item in metadata}
     animations=[]
     if tag is not None:
-        animations=[(tag,doc.frame_indices(tag,playback=True),effective_policy(doc,tag)['loop'])]
+        animations=[(tag,doc.frame_indices(tag,playback=True),_tag_loop(doc,tag))]
     elif doc.tags:
-        animations=[(name,doc.frame_indices(name,playback=True),effective_policy(doc,name)['loop']) for name in doc.tags]
+        animations=[(name,doc.frame_indices(name,playback=True),_tag_loop(doc,name)) for name in doc.tags]
         covered={f for name in doc.tags for f in doc.frame_indices(name)}
         used=set(doc.tags)
         for frame in mapping:
@@ -68,7 +80,7 @@ def godot_resource(doc, path, metadata, tag=None):
                 name=f'unnamed_{frame}'
                 while name in used:name+='_'  # Never collide with a user-authored action name.
                 used.add(name);animations.append((name,[frame],False))
-    else:animations=[('default',list(mapping),effective_policy(doc)['loop'])]
+    else:animations=[('default',list(mapping),_tag_loop(doc))]
     lines=[f'[gd_resource type="SpriteFrames" load_steps={len(metadata)+2} format=3]',
            '; Exported by Pixel Loom. Keep the PNG beside this resource.',
            f'[ext_resource type="Texture2D" path={quoted(Path(path).name)} id="1_atlas"]','']

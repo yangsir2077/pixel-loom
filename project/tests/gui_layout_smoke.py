@@ -13,8 +13,6 @@ def main():
         from pixel_workbench.app import Editor
         from pixel_workbench.model import Document
         root=tk.Tk();root.withdraw();editor=Editor(root)
-        root.after_cancel(editor.welcome_job);editor.welcome_job=None
-        editor.updates.preferences["check_on_startup"]=False
         errors=[];root.report_callback_exception=lambda *args:errors.append(str(args[1]))
         try:
             editor.replace_document(Document(32,32,"Layout fixture"))
@@ -49,11 +47,6 @@ def main():
             editor.set_workspace_mode("manual");root.update()
             assert editor.control_notebook.select()==editor.palette_page
             assert editor.canvas.winfo_width()<preview_width and editor.canvas_settings.winfo_ismapped()
-            editor.set_workspace_mode("feedback");root.update()
-            assert editor.feedback_toolbar.winfo_ismapped() and not editor.editor_dock.winfo_ismapped()
-            assert not editor.canvas_settings.winfo_ismapped()
-            editor.set_workspace_mode("manual");root.update()
-            assert not editor.feedback_toolbar.winfo_ismapped()
             assert editor.doc.to_dict()==before,"Switching layouts changed artwork or history"
             editor.duration_var.set(140);editor.apply_duration()
             assert editor.doc.durations[editor.doc.active_frame]==140

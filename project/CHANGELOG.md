@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0 — Pixel Loom Studio workbench, headless MCP, standalone CLI & upgraded pixel engine
+
+- **Modern Pixel Loom Studio Web Workbench (`web_studio.py`, `studio_ui/`)**: Built a zero-external-dependency neutral-charcoal desktop frontend hosted over `DocumentService` and `Bridge` (opened in an Edge/Chrome chromeless `--app` window by default, while retaining `--classic` for the legacy Tkinter UI). Includes 60fps cursor-centered HTML5 Canvas zoom/pan, permanent left palette + 5-step hue-shifted ramp generator, Aseprite-style Layer × Frame cel matrix (with filmstrip toggle), `3×3` seamless tile preview, `localStorage`-persisted draggable/floating/snappable frosted panels and resizable splitters, live MCP auto-sync (`500ms` lightweight revision polling), Quick FX lab (`ramp_swap`, `animate_fx`, `split_layers`), Pixel Audit modal, image-upload pixelization, and direct WebP/APNG/GIF/PNG/sheet export downloads.
+- **Headless-first 9-tool MCP**: Consolidated 33 tools and mandatory review gates into 9 focused tools (`pixel_canvas`, `pixel_draw`, `pixel_pixelize`, `pixel_preview`, `pixel_inspect`, `pixel_export`, `pixel_palettes`, `pixel_validate`, `pixel_help`). Runs headless out of the box and auto-attaches to a live Studio / desktop editor when running.
+- **Standalone CLI**: Rebuilt `pixel-loom-cli` to work directly on images and `.pixloom` projects without requiring a background GUI (`pixelize`, `render`, `draw`, `new`, `preview`, `inspect`, `export`, `info`, `palettes`), while keeping `--live` for live editor control.
+- **High-quality local pixelization (`pixel_art.py`)**: Added automatic pixel-grid detection, alpha-premultiplied area downsampling (eliminating dark/white edge halos), deterministic OKLab K-Means++ palette quantization, Bayer 2×2 / 4×4 and Floyd-Steinberg dithering, curated palette snapping, and optional border-connected cutout + despeckle.
+- **Upgraded native pixel-art drawing, FX & lossless exports**: Unlocked default palette (`strict_palette=False`), added curated palettes (`pico8`, `sweetie16`, `endesga32`, `dawnbringer16`, `gameboy`, `resurrect64`, `pastel16`, `grayscale8`), `palette_ramp`, `pixels` batch points, native `symmetry` (`x`/`y`/`xy`), stepped & Bayer-dithered radial/linear `gradient`, `rim_light` (`inner_edge`/`outer_edge`/`cavity_rim` with radial falloff), directional `auto_shade`, `selective`/`inner` `outline`, `cleanup` (despeckle/dejag), layer `blend_mode` (`normal`/`multiply`/`screen`/`overlay`/`add`), `split_layers` (`by_luminance`/`by_color`/`by_components`), OKLab `ramp_swap`, composable cyclic `animate_fx` (`bob`/`shake`/`swing`/`pulse_glow`/`flicker`/`particles`/`squash_stretch`), RotSprite arbitrary-angle `region_transform(kind='rotate')`, FX-exempted `audit_pixel_art`, and lossless animated WebP/APNG plus GIF `--matte`.
+- **Streamlined Classic GUI & backward compatibility**: Redesigned the `--classic` Tkinter chrome (`ui.py`, `app.py`, `project_ui.py`, `reference_ui.py`) while exposing Pixel Audit, preset palettes, blend modes, `split_layers`, backdrop switcher, and WebP/APNG export; preserved `.pixloom` v1/v2 file compatibility.
+
+## 0.7.20 — 局部精修（本地开发版）
+
+- 手动修改工具栏与 AI 工作流可设置轮廓图层。画笔、图形和填充只在同帧非透明形状内落笔，透明空洞与选区限制同时生效。MCP 绘图可显式传入 `clip_layer`。
+- `pixel_validate(comparison={})` 与桌面绘制对照支持整图、局部和变化像素。桌面确认后一次应用、一次撤销，工程变更后需重新预览。
+
 ## 0.7.19 — 2026-10-24: optional normal maps and lighting
 
 - Add an optional local normal-map/lighting workbench and `pixel_material` MCP parity: PNG/sheet import, flat/silhouette/explicit-height sources, direction brush, flat-versus-normal comparison, light/ambient/specular controls, emission layers in original order and per-frame maps.

@@ -5,9 +5,28 @@ from pathlib import Path
 from PIL import Image
 from pydantic import TypeAdapter, ValidationError
 
-from pixel_workbench.guidance import STARTER, ANIMATION
 from pixel_workbench.model import Document, PixelError, rgba, pixels
 from pixel_workbench.operations import EditOperation, SPECS, validate
+
+STARTER = [
+    {"op": "palette_set", "colors": ["#00000000", "#101c2bff", "#5fb7b8ff", "#d5f5e4ff"]},
+    {"op": "layer_add", "id": "body", "name": "body"},
+    {"op": "polygon", "layer": "body", "frame": 0,
+     "points": [[6, 25], [7, 17], [10, 11], [16, 8], [22, 11], [25, 17], [26, 25]], "color": 1},
+    {"op": "bezier", "layer": "body", "frame": 0, "points": [[8, 18], [10, 10], [18, 9]], "color": 2},
+    {"op": "layer_add", "id": "eyes", "name": "eyes"},
+    {"op": "rect", "layer": "eyes", "frame": 0, "x": 11, "y": 16, "width": 2, "height": 3, "color": 3},
+    {"op": "rect", "layer": "eyes", "frame": 0, "x": 19, "y": 16, "width": 2, "height": 3, "color": 3},
+    {"op": "region_define", "name": "face", "rect": [10, 14, 12, 8]},
+]
+ANIMATION = [
+    {"op": "frame_set", "frame": 0, "duration_ms": 200},
+    {"op": "frame_add", "after": 0, "copy_from": 0, "duration_ms": 120},
+    {"op": "region_transform", "layer": "eyes", "frame": 1, "rect": "face", "kind": "translate", "dx": 0, "dy": 1},
+    {"op": "frame_add", "after": 1, "copy_from": 0, "duration_ms": 200},
+    {"op": "tag_set", "name": "idle", "start": 0, "end": 2, "direction": "pingpong"},
+    {"op": "select", "layer": "eyes", "frame": 0},
+]
 
 
 class NativeOperationsTests(unittest.TestCase):

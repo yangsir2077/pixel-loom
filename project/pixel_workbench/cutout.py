@@ -218,6 +218,11 @@ def rendered(encoded, settings_json):
     return render(decoded_asset(encoded), json.loads(settings_json))[0]
 
 
+def cutout_image(image, settings=None):
+    """Run local border-connected background matting directly on an in-memory PIL.Image."""
+    return render(image, settings or {})[0]
+
+
 def cutout_subject(asset, settings):
     return rendered(asset["png"], json.dumps(settings, sort_keys=True)).copy()
 

@@ -16,6 +16,10 @@ def options(argv=None, mcp=False):
     parser.add_argument("--headless", action="store_true", help="Run document backend without a desktop window")
     parser.add_argument("--mcp", action="store_true", help="Serve standard MCP over stdio")
     parser.add_argument("--project", type=Path, help="Open an existing .pixloom document")
+    parser.add_argument("--studio", action="store_true", help="Run the modern Web Studio frontend (default desktop UI)")
+    parser.add_argument("--classic", action="store_true", help="Run the classic Tkinter desktop window")
+    parser.add_argument("--port", type=int, default=0, help="Local port for Pixel Loom Studio (default: auto)")
+    parser.add_argument("--no-browser", action="store_true", help="Start Web Studio without opening a browser window")
     parser.add_argument("--doctor", action="store_true", help="Print runtime/dependency diagnostics without opening a window")
     parser.add_argument("--launch-backend", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -38,11 +42,8 @@ def main(argv=None):
         import json
         import sys
         from .paths import description
-        from .updates import API_URL
         result = {"version": __version__, "python": sys.version.split()[0], "executable": sys.executable,
                   "paths": description(), "dependencies": {name: importlib.metadata.version(name) for name in ("Pillow", "numpy", "mcp", "jsonschema")}}
-        result["updates"] = {"release_source": API_URL, "startup_checks": "desktop only",
-                             "download_behavior": "browser on explicit click"}
         try:
             import tkinter
             result["tk_version"] = tkinter.TkVersion
@@ -56,8 +57,11 @@ def main(argv=None):
     if args.headless:
         from .headless import main as headless
         return headless()
-    from .app import main as desktop
-    return desktop(args.project)
+    if args.classic:
+        from .app import main as desktop
+        return desktop(args.project)
+    from .web_studio import main as studio
+    return studio(project=args.project, port=args.port, open_browser=not args.no_browser)
 
 
 def mcp_main(argv=None):

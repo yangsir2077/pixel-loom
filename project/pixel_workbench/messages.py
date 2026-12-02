@@ -12,6 +12,8 @@ def user_error(error):
         "CUTOUT_PREVIEW_REQUIRED": "去背景预览已过期，请重新预览、检查后再应用。",
         "EDITOR_BUSY": "请先完成当前笔画或路径，再执行此操作。",
         "LAYER_LOCKED": "当前图层已锁定，请先解锁或选择其他图层。",
+        "CONTOUR_LAYER_MISSING": "轮廓图层已移除或无法识别，请在“局部精修”里重新选择轮廓。",
+        "PROTECTED_PIXELS": "改动碰到了保护范围。请避开该区域，或在“保护像素”中管理保护。",
         "FILE_EXISTS": "目标文件已存在，请换一个文件名，或确认覆盖。",
         'EXPORT_SIDECAR_CONFLICT':'同名 Godot 资源已存在，请换一个文件名，或选择 Godot 格式一起导出，避免旧资源引用被替换的图集。',
         'EXPORT_RECOVERY_NEEDED':'导出中断，部分旧文件保留在备份中；请按错误详情恢复备份，暂勿覆盖同名文件。',

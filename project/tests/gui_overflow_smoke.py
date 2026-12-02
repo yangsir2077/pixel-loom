@@ -17,9 +17,6 @@ def main():
         root = tk.Tk()
         root.withdraw()
         editor = Editor(root)
-        root.after_cancel(editor.welcome_job)
-        editor.welcome_job = None
-        editor.updates.preferences["check_on_startup"] = False
         errors = []
         root.report_callback_exception = lambda *args: errors.append(str(args[1]))
 
@@ -100,52 +97,6 @@ def main():
             wait(160)
             assert final_visible(), "Resizing clipped the active final frame"
             root.minsize(*minimum)
-
-            fresh()
-            editor.apply([{"op": "region_define", "name": f"part-{i:02d}", "rect": [0, 0, 4, 4]}
-                          for i in range(16)], "many named regions")
-            quality = editor.quality_dialog()
-            quality.toggle_settings()
-            root.update()
-            regions = quality.regions
-            dock = regions.master.master.master
-            regions.yview_moveto(0)
-            outer, zoom, revision = dock.yview(), editor.zoom, editor.doc.revision
-            regions.event_generate("<MouseWheel>", delta=-120)
-            root.update()
-            assert regions.yview()[0] > 0 and dock.yview() == outer
-            assert editor.zoom == zoom and editor.doc.revision == revision
-            quality.criteria.insert("end", "\n".join("criterion " + str(i) for i in range(30)))
-            quality.criteria.yview_moveto(0)
-            quality.criteria.event_generate("<MouseWheel>", delta=-120)
-            root.update()
-            assert quality.criteria.yview()[0] > 0 and dock.yview() == outer
-            quality.dialog.destroy()
-            character = editor.character_dialog()
-            root.update()
-            character.parts.yview_moveto(1)
-            assert character.parts.vertical_scrollbar.winfo_ismapped()
-            assert character.parts.bbox(character.parts.size()-1) is not None
-            character.close()
-
-            before = editor.doc.to_dict()
-            editor.dispatch("POST", "/task", {}, dict(action="plan", task="text_static",
-                brief="\n".join("progress line " + str(i) for i in range(30)), expected_task_revision=0,
-                expected_document_id=editor.doc.id, expected_revision=editor.doc.revision))
-            progress = editor.workflow_dialog()
-            root.update()
-            summary = progress.workflow_summary
-            summary.yview_moveto(.5)
-            first = summary.index("@0,0")
-            summary.tag_add("sel", "15.0", "15.5")
-            wait(1350)
-            assert summary.index("@0,0") == first and summary.tag_ranges("sel")
-            editor.dispatch("POST", "/task", {}, dict(action="update", next_action="new progress",
-                expected_task_revision=1, expected_document_id=editor.doc.id, expected_revision=editor.doc.revision))
-            wait(1350)
-            assert summary.index("@0,0") == first and "new progress" in summary.get("1.0", "end")
-            assert editor.doc.to_dict() == before
-            progress.destroy()
 
             fresh()
             path = base / "active.pixloom"

@@ -8,10 +8,16 @@ import unittest
 
 from PIL import Image
 
-from pixel_workbench.guidance import STARTER
 from pixel_workbench.integration import install_codex, install_claude, configurations
 from pixel_workbench.model import PixelError
 from pixel_workbench.service import DocumentService
+
+STARTER = [
+    {"op": "palette_set", "colors": ["#00000000", "#101c2bff", "#5fb7b8ff", "#d5f5e4ff"]},
+    {"op": "layer_add", "id": "body", "name": "body"},
+    {"op": "polygon", "layer": "body", "frame": 0,
+     "points": [[6, 25], [7, 17], [10, 11], [16, 8], [22, 11], [25, 17], [26, 25]], "color": 1},
+]
 
 
 class ServiceTests(unittest.TestCase):

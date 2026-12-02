@@ -7,10 +7,11 @@ from tkinter import filedialog
 from PIL import Image, ImageTk
 
 from .model import PixelError
+from .pixel_art import PALETTES
 from .reference import decoded_asset, make_draft
 from .reference_ui_images import checker
 from .messages import user_error
-from .ui import BG, PANEL, FIELD, FG, MUTED, ACCENT, GREEN, SMALL, FONT, place_dialog
+from .ui import BG, PANEL, FIELD, EDGE, FG, MUTED, ACCENT, GREEN, SMALL, FONT, place_dialog
 
 
 class ReferenceDialog:
@@ -26,7 +27,10 @@ class ReferenceDialog:
         self.quiet, self.pending, self.crop_drag = False, False, None
         self.photos = {}
         self.style_window = None
-        self.variables = {key: tk.StringVar() for key in ("width", "height", "colors", "brightness", "contrast", "saturation", "alpha_threshold", "style", "fit", "brief")}
+        self.variables = {
+            **{key: tk.StringVar() for key in ("width", "height", "colors", "brightness", "contrast", "saturation", "alpha_threshold", "style", "fit", "brief", "method", "dither", "palette_preset")},
+            "cleanup": tk.BooleanVar(value=False),
+        }
         self.crop_vars = [tk.StringVar() for _ in range(4)]
         header = tk.Frame(d, bg=PANEL, padx=20, pady=14)
         header.pack(fill="x")
@@ -43,7 +47,7 @@ class ReferenceDialog:
         self.status.pack(side="left")
         body = tk.Frame(d, bg=BG, padx=14, pady=12)
         body.pack(fill="both", expand=True)
-        outer = tk.Frame(body, bg=PANEL, width=265)
+        outer = tk.Frame(body, bg=PANEL, width=265, highlightthickness=1, highlightbackground=EDGE)
         outer.pack(side="left", fill="y", padx=(0, 12))
         outer.pack_propagate(False)
         controls = editor._scroll_panel(outer)
@@ -56,9 +60,11 @@ class ReferenceDialog:
         for key, text in (("width", "宽"), ("height", "高"), ("colors", "色数")):
             editor.label(row, text, MUTED, SMALL).pack(side="left", padx=(0, 3))
             editor._entry(row, self.variables[key], 3).pack(side="left", padx=(0, 6), ipady=4)
-        # Legacy style metadata remains loadable/savable for old projects. It
-        # never changes make_draft pixels, so it is not a conversion control.
         editor._option(controls, self.variables["fit"], ["完整放入 · 留透明边", "填满画布 · 居中裁切"]).pack(fill="x", pady=4)
+        editor._option(controls, self.variables["method"], ["自动网格/区域采样", "区域采样 (防杂边)", "最近邻 (保留硬边)", "Lanczos 平滑"]).pack(fill="x", pady=3)
+        editor._option(controls, self.variables["dither"], ["无抖动 (纯净色块)", "Bayer 2×2 抖动", "Bayer 4×4 抖动", "Floyd-Steinberg 抖动"]).pack(fill="x", pady=3)
+        editor._option(controls, self.variables["palette_preset"], ["自动 OKLab 提取", *PALETTES.keys()]).pack(fill="x", pady=3)
+        editor._check(controls, "清理孤立噪点", self.variables["cleanup"]).pack(anchor="w", pady=3)
         editor._section(controls, "裁切原图", "也可在原图上拖选")
         row = tk.Frame(controls, bg=PANEL)
         row.pack(fill="x")
@@ -93,11 +99,11 @@ class ReferenceDialog:
         self.canvases, self.titles = {}, {}
         for index, (key, title) in enumerate([("subject", "① 普通原图 · 拖动裁切"), ("draft", "② 自动像素底稿"), ("art", "③ 当前工程")]):
             comparisons.columnconfigure(index, weight=1, uniform="tile")
-            tile = tk.Frame(comparisons, bg=PANEL, padx=6, pady=8)
+            tile = tk.Frame(comparisons, bg=PANEL, padx=6, pady=8, highlightthickness=1, highlightbackground=EDGE)
             tile.grid(row=0, column=index, sticky="nsew", padx=(0, 7 if index < 2 else 0))
             self.titles[key] = editor.label(tile, title, FG, SMALL)
             self.titles[key].pack(anchor="w", pady=(0, 8))
-            canvas = tk.Canvas(tile, bg="#0c1018", highlightthickness=0, cursor="crosshair" if key == "subject" else "arrow")
+            canvas = tk.Canvas(tile, bg="#080b12", highlightthickness=1, highlightbackground=EDGE, cursor="crosshair" if key == "subject" else "arrow")
             canvas.pack(fill="both", expand=True)
             canvas.bind("<Configure>", lambda e: self.draw_images())
             self.canvases[key] = canvas
@@ -105,7 +111,7 @@ class ReferenceDialog:
         source.bind("<Button-1>", self.crop_start)
         source.bind("<B1-Motion>", self.crop_move)
         source.bind("<ButtonRelease-1>", self.crop_end)
-        style_row = tk.Frame(self.right, bg=PANEL, padx=12, pady=8)
+        style_row = tk.Frame(self.right, bg=PANEL, padx=12, pady=8, highlightthickness=1, highlightbackground=EDGE)
         style_row.pack(fill="x", pady=9)
         style_row.columnconfigure(0, weight=1)
         self.style_label = editor.label(style_row, "", MUTED, SMALL, wraplength=320, justify="left", anchor="w")
@@ -152,6 +158,12 @@ class ReferenceDialog:
                 value = {"chibi": "小比例角色", "scene": "像素场景", "item": "图标与道具"}[value]
             if key == "fit":
                 value = "完整放入 · 留透明边" if value == "contain" else "填满画布 · 居中裁切"
+            if key == "method":
+                value = {"auto": "自动网格/区域采样", "area": "区域采样 (防杂边)", "nearest": "最近邻 (保留硬边)", "lanczos": "Lanczos 平滑"}[value]
+            if key == "dither":
+                value = {"none": "无抖动 (纯净色块)", "bayer2": "Bayer 2×2 抖动", "bayer4": "Bayer 4×4 抖动", "floyd": "Floyd-Steinberg 抖动"}[value]
+            if key == "palette_preset":
+                value = "自动 OKLab 提取" if not value else value
             var.set(value)
         for var, value in zip(self.crop_vars, settings["crop"] or [""]*4):
             var.set(value)
@@ -192,6 +204,10 @@ class ReferenceDialog:
             settings[key] = float(settings[key])
         settings["style"] = {"小比例角色": "chibi", "像素场景": "scene", "图标与道具": "item"}[settings["style"]]
         settings["fit"] = "contain" if settings["fit"] == "完整放入 · 留透明边" else "cover"
+        settings["method"] = {"自动网格/区域采样": "auto", "区域采样 (防杂边)": "area", "最近邻 (保留硬边)": "nearest", "Lanczos 平滑": "lanczos"}[settings["method"]]
+        settings["dither"] = {"无抖动 (纯净色块)": "none", "Bayer 2×2 抖动": "bayer2", "Bayer 4×4 抖动": "bayer4", "Floyd-Steinberg 抖动": "floyd"}[settings["dither"]]
+        settings["palette_preset"] = None if settings["palette_preset"] == "自动 OKLab 提取" else settings["palette_preset"]
+        settings["cleanup"] = bool(settings["cleanup"])
         values = [var.get().strip() for var in self.crop_vars]
         settings["crop"] = None if not any(values) else [int(v) for v in values]
         return settings
@@ -261,12 +277,14 @@ class ReferenceDialog:
         if not self.flush():
             return
         s = self.editor.service.references.context["settings"]
-        text = (f"请使用 Pixel Loom 的 MCP，将我导入的图片转换为自动像素底稿。先调用 pixel_onboard 和 pixel_reference 查看原图与参数。"
-                f"目标 {s['width']}×{s['height']} 像素，约 {s['colors']} 种颜色；要求：{s['brief']}。"
-                "已有对应底稿就保留；否则先保存当前作品，再用 pixel_redraw_begin(mode='draft') 生成可编辑底稿。"
-                "按 pixel_help(topic='image_workflow') 干净拆分可见物件，逐层和合成检查，保留底稿像素、色板与原造型。"
-                "后续修改和动画按我在对话中的要求进行，不默认重绘、补齐遮挡或新增动作。"
-                "每次使用实际读到的工程版本和参考版本；最后保存 .pixloom 和透明 PNG。")
+        preset = f"，色板预设：{s['palette_preset']}" if s.get("palette_preset") else ""
+        text = (
+            f"请使用 Pixel Loom MCP 将我的图片转为像素画（{s['width']}×{s['height']}，{s['colors']} 色，"
+            f"采样：{s.get('method','auto')}，抖动：{s.get('dither','none')}{preset}）。"
+            "如果还没导入图片可直接调用 pixel_pixelize(path=..., width=..., height=..., colors=...)，"
+            "然后用 pixel_draw 做局部精修与分层（如 auto_shade / selective outline / cleanup），"
+            "最后用 pixel_export 导出 PNG。"
+        )
         self.editor.root.clipboard_clear()
         self.editor.root.clipboard_append(text)
         self.status.config(text="已复制。请在已连接 MCP 的 AI 对话中发送这段指令。", fg=GREEN)

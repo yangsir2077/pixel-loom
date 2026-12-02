@@ -39,7 +39,7 @@ def symmetric_ops(op, width, height, mode="off"):
         patch = reflected.crop(box).getchannel("A")
         rows = ["".join("s" if patch.getpixel((x, y)) else "." for x in range(patch.width)) for y in range(patch.height)]
         result.append({"op": "stamp", "x": box[0], "y": box[1], "rows": rows, "colors": {"s": op["color"]},
-                       **{k: op[k] for k in ("layer", "frame", "clip") if k in op}})
+                       **{k: op[k] for k in ("layer", "frame", "clip", "clip_layer") if k in op}})
     return result
 
 
