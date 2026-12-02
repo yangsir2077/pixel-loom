@@ -128,6 +128,7 @@
   function applyServerState(data, { fromSelf = false } = {}) {
     if (!data || data.unchanged) return;
     const prevKey = state.doc ? `${state.doc.document_id}:${state.doc.revision}` : "";
+    const prevDocId = state.doc?.document_id || "";
     const prevSize = state.doc ? `${state.doc.width}x${state.doc.height}` : "";
     state.doc = data;
     const newKey = `${data.document_id}:${data.revision}`;
@@ -142,7 +143,7 @@
       preloadFrames(data, newKey);
     }
 
-    if (!state.view.fittedOnce || prevSize !== newSize) {
+    if (!state.view.fittedOnce || prevSize !== newSize || prevDocId !== data.document_id) {
       fitCanvas();
       state.view.fittedOnce = true;
     }
@@ -482,7 +483,9 @@
       const rw = Math.abs(g.x1 - g.x0) + 1;
       const rh = Math.abs(g.y1 - g.y0) + 1;
       ctx.save();
-      ctx.strokeStyle = state.view.activeColor;
+      ctx.strokeStyle = state.view.activeColor.endsWith("00")
+        ? "rgba(255, 255, 255, 0.72)"
+        : shortHex(state.view.activeColor);
       ctx.lineWidth = Math.max(1, z * 0.15);
       ctx.strokeRect(ox + rx * z, oy + ry * z, rw * z, rh * z);
       ctx.restore();
@@ -513,8 +516,9 @@
     if (!state.doc) return;
     const frameIdx = currentDisplayFrame();
     const img = state.frameImages.get(frameIdx);
-    const maxDim = 92;
-    const scale = Math.max(1, Math.min(4, Math.floor(maxDim / Math.max(state.doc.width, state.doc.height))));
+    const maxW = 216;
+    const maxH = 94;
+    const scale = Math.max(1, Math.min(4, Math.floor(Math.min(maxW / state.doc.width, maxH / state.doc.height))));
     const w = state.doc.width * scale;
     const h = state.doc.height * scale;
     navCanvas.width = w;
@@ -572,19 +576,33 @@
     // Populate popover project switcher
     const plist = $("popover-project-list");
     plist.innerHTML = "";
-    const items = (d.projects?.items || []).filter((p) => p.status !== "deleted");
+    const rawList = Array.isArray(d.projects) ? d.projects : (d.projects?.items || []);
+    const activeWs = String(d.workspace || "").toLowerCase().replace(/[\\/]+$/, "");
+    const items = rawList
+      .filter((p) => p && p.available !== false && !p.deleted && p.status !== "deleted")
+      .sort((a, b) => {
+        const aInWs = activeWs && String(a.path || "").toLowerCase().startsWith(activeWs + "\\") ? 1 : 0;
+        const bInWs = activeWs && String(b.path || "").toLowerCase().startsWith(activeWs + "\\") ? 1 : 0;
+        if (aInWs !== bInWs) return bInWs - aInWs;
+        return (b.number || 0) - (a.number || 0);
+      });
     if (!items.length) {
       const empty = document.createElement("div");
       empty.style.cssText = "padding:6px 8px;color:var(--text-muted);font-size:11.5px;";
       empty.textContent = "暂无已保存工程";
       plist.appendChild(empty);
     } else {
-      for (const proj of items.slice(0, 10)) {
+      for (const proj of items.slice(0, 16)) {
         const btn = document.createElement("button");
         btn.className = `menu-item${proj.active ? " active" : ""}`;
-        btn.innerHTML = `<span>${escapeHtml(proj.name || "Untitled")}</span><kbd>${proj.size || ""}</kbd>`;
+        const dims = proj.width && proj.height
+          ? `${proj.width}×${proj.height}${proj.frames > 1 ? `·${proj.frames}f` : ""}`
+          : (proj.size || "");
+        btn.title = proj.path || proj.name || "";
+        btn.innerHTML = `<span>${escapeHtml(proj.name || "Untitled")}</span><kbd>${escapeHtml(dims)}</kbd>`;
         btn.onclick = () => {
           $("project-popover").classList.add("hidden");
+          state.view.fittedOnce = false;
           postAction("/api/projects", { action: "switch", project_id: proj.id });
         };
         plist.appendChild(btn);
@@ -702,10 +720,15 @@
       $("opacity-slider").value = activeLayerObj.opacity ?? 255;
       $("opacity-val").textContent = String(activeLayerObj.opacity ?? 255);
     }
+    const activeIdx = layers.findIndex((l) => l.id === activeId);
+    $("btn-layer-del").disabled = layers.length <= 1;
+    $("btn-layer-up").disabled = activeIdx < 0 || activeIdx >= layers.length - 1;
+    $("btn-layer-down").disabled = activeIdx <= 0;
   }
 
   function renderTimeline() {
     const frames = state.doc?.frames || [];
+    $("btn-frame-del").disabled = frames.length <= 1;
     const activeFrame = state.doc?.active_frame ?? 0;
     const totalMs = frames.reduce((sum, f) => sum + (f.duration_ms || 100), 0);
     const fps = frames.length && totalMs ? ((frames.length * 1000) / totalMs).toFixed(1) : "0.0";
@@ -1027,6 +1050,13 @@
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
     btn.onclick = () => closeModal(btn.dataset.closeModal);
   });
+  document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) {
+        backdrop.classList.add("hidden");
+      }
+    });
+  });
 
   async function openAuditModal(isRecheck = false) {
     openModal("modal-audit");
@@ -1149,6 +1179,9 @@
     openWorkspaceModal();
   };
   $("btn-export-run").onclick = async () => {
+    const btn = $("btn-export-run");
+    btn.disabled = true;
+    btn.textContent = "导出中…";
     try {
       const payload = {
         kind: exportKind,
@@ -1169,6 +1202,9 @@
       showToast("导出成功");
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "保存到工作区并下载";
     }
   };
 
@@ -1277,6 +1313,9 @@
   };
 
   // Pixelize Modal
+  $("pixelize-file").onclick = (e) => {
+    e.target.value = "";
+  };
   $("pixelize-file").onchange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1291,19 +1330,27 @@
   };
   $("btn-pix-apply").onclick = async () => {
     if (!state.pixelizeDataUrl) return;
-    const res = await postAction("/api/pixelize-upload", {
-      filename: state.pixelizeFilename,
-      data_url: state.pixelizeDataUrl,
-      width: parseInt($("pix-width").value, 10) || 48,
-      height: parseInt($("pix-height").value, 10) || 48,
-      colors: parseInt($("pix-colors").value, 10) || 20,
-      auto_cutout: $("pix-cutout").checked,
-      apply: true,
-    }, "图片已像素化并打开");
-    if (res) {
-      state.view.fittedOnce = false;
-      fitCanvas();
-      closeModal("modal-pixelize");
+    const btn = $("btn-pix-apply");
+    btn.disabled = true;
+    btn.textContent = "转换中…";
+    try {
+      const res = await postAction("/api/pixelize-upload", {
+        filename: state.pixelizeFilename,
+        data_url: state.pixelizeDataUrl,
+        width: parseInt($("pix-width").value, 10) || 48,
+        height: parseInt($("pix-height").value, 10) || 48,
+        colors: parseInt($("pix-colors").value, 10) || 20,
+        auto_cutout: $("pix-cutout").checked,
+        apply: true,
+      }, "图片已像素化并打开");
+      if (res) {
+        state.view.fittedOnce = false;
+        fitCanvas();
+        closeModal("modal-pixelize");
+      }
+    } finally {
+      btn.textContent = "转换并打开为新画布";
+      btn.disabled = !state.pixelizeDataUrl;
     }
   };
 
@@ -1410,7 +1457,7 @@
     $("project-popover").classList.toggle("hidden");
   };
   document.addEventListener("click", (e) => {
-    if (!$("project-popover").contains(e.target) && e.target !== $("btn-project-menu")) {
+    if (!$("project-popover").contains(e.target) && !$("btn-project-menu").contains(e.target)) {
       $("project-popover").classList.add("hidden");
     }
   });
@@ -1428,7 +1475,18 @@
       if (act === "check-updates") openUpdatesModal();
       if (act === "reset-layout") resetLayout();
       if (act === "shutdown-server") {
-        await postAction("/api/shutdown", {}, "后台工作室服务正在关闭");
+        pollStopped = true;
+        if (state.pollTimer) {
+          clearTimeout(state.pollTimer);
+          state.pollTimer = null;
+        }
+        try {
+          await api("POST", "/api/shutdown", {});
+          setConnectionStatus(true, "后台已关闭");
+          showToast("后台工作室服务已关闭，可安全关闭此窗口");
+        } catch (err) {
+          showToast(err.message, true);
+        }
       }
     };
   });
@@ -2028,20 +2086,49 @@
   initSplitters();
   initPanelDragging();
 
-  // ---------- Live Sync Polling (MCP edits appear automatically) ----------
+  // ---------- Live Sync Polling & Offline Detection ----------
+  let disconnectCount = 0;
+  let offlineNotified = false;
+  let pollStopped = false;
+
+  function setConnectionStatus(offline, customText = "") {
+    const pill = $("mcp-pill");
+    if (pill) pill.classList.toggle("offline", offline);
+    const label = $("mcp-text");
+    if (label) {
+      if (customText) label.textContent = customText;
+      else if (offline) label.textContent = "已断开 · 请重开";
+      else if (state.doc) label.textContent = `MCP · r${state.doc.revision}`;
+    }
+  }
+
   async function pollLoop() {
+    if (pollStopped) return;
     try {
       if (state.doc) {
         const data = await api(
           "GET",
           `/api/state?if_revision=${state.doc.revision}&document_id=${encodeURIComponent(state.doc.document_id)}`
         );
+        disconnectCount = 0;
+        if (offlineNotified) {
+          offlineNotified = false;
+          setConnectionStatus(false);
+          showToast("后台工作室连接已恢复");
+        }
         if (!data.unchanged) applyServerState(data, { fromSelf: false });
       }
     } catch (_) {
-      // transient disconnect ignored
+      disconnectCount += 1;
+      if (disconnectCount >= 3 && !offlineNotified) {
+        offlineNotified = true;
+        setConnectionStatus(true, "已断开 · 请重开");
+        showToast("与后台工作室的连接已断开（可能后台已重启），请关闭旧窗口后重新打开", true);
+      }
     } finally {
-      state.pollTimer = setTimeout(pollLoop, 500);
+      if (!pollStopped) {
+        state.pollTimer = setTimeout(pollLoop, 500);
+      }
     }
   }
 
@@ -2073,7 +2160,7 @@
       $("updates-notes").textContent = data.latest.notes || "请前往 GitHub Releases 查看完整更新日志。";
       const targetHref = data.latest.download_url || data.latest.page_url || data.releases_url;
       $("btn-updates-link").href = targetHref;
-      $("btn-updates-link").textContent = data.latest.download_url ? "下载 Windows 整合包" : "打开发布页";
+      $("btn-updates-link").textContent = data.latest.download_url ? "下载整合包" : "打开发布页";
       $("btn-updates-skip").classList.toggle("hidden", data.latest.number === data.skipped_version);
     } else if (data?.latest) {
       banner.classList.add("up-to-date");
@@ -2101,11 +2188,19 @@
 
   async function openUpdatesModal() {
     openModal("modal-updates");
+    const refreshBtn = $("btn-updates-refresh");
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = "检查中…";
     $("updates-status-banner").className = "updates-banner";
     $("updates-status-banner").textContent = "正在检查 GitHub Releases 最新版本…";
-    const data = await checkUpdates(true);
-    if (!data) {
-      $("updates-status-banner").textContent = "暂时无法获取更新信息，可点击右下角直接打开 GitHub 发布页。";
+    try {
+      const data = await checkUpdates(true);
+      if (!data) {
+        $("updates-status-banner").textContent = "暂时无法获取更新信息，可点击右下角直接打开 GitHub 发布页。";
+      }
+    } finally {
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = "重新检查";
     }
   }
 

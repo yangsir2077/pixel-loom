@@ -416,11 +416,13 @@ class StudioServer:
                         if (not target.is_relative_to(exports_root) and not is_last) or not target.is_file():
                             raise PixelError("Export file not found in workspace exports directory", code="NOT_FOUND")
                         ctype = CONTENT_TYPES.get(target.suffix.lower()) or "application/octet-stream"
+                        ascii_name = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\;' else "_" for ch in target.name).strip("_") or f"export{target.suffix or '.bin'}"
+                        disposition = f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(target.name)}'
                         self._send(
                             200,
                             target.read_bytes(),
                             ctype,
-                            {"Content-Disposition": f'attachment; filename="{target.name}"'},
+                            {"Content-Disposition": disposition},
                         )
                         return
 

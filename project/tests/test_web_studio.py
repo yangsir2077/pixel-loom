@@ -350,6 +350,32 @@ class WebStudioTests(unittest.TestCase):
             finally:
                 srv.close()
 
+    def test_export_download_chinese_filename_rfc5987(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            doc = Document(16, 16, "月光营地")
+            doc.apply([{"op": "rect", "x": 2, "y": 2, "width": 12, "height": 12, "color": "#4c8bf5ff"}], "seed")
+            srv = StudioServer(doc=doc, workspace=root / "work", runtime=root / "run", enable_bridge=False)
+            hdr = {"X-Studio-Token": srv.studio_token}
+            try:
+                s_exp, _, raw_exp = _http_call(
+                    f"{srv.url}/api/export",
+                    method="POST",
+                    headers=hdr,
+                    payload={"kind": "png", "scale": 2, "path": "月光营地.png"},
+                )
+                self.assertEqual(s_exp, 200)
+                dl_url = json.loads(raw_exp)["download_url"]
+                with urlopen(f"{srv.url}{dl_url}", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    disp = resp.headers.get("Content-Disposition", "")
+                    self.assertIn("filename*=UTF-8''", disp)
+                    raw_png = resp.read()
+                with Image.open(io.BytesIO(raw_png)) as img:
+                    self.assertEqual(img.size, (32, 32))
+            finally:
+                srv.close()
+
 
 if __name__ == "__main__":
     unittest.main()

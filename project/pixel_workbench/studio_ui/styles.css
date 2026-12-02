@@ -332,11 +332,18 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: 12px;
   text-align: left;
+}
+.menu-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .menu-item:hover {
   background: var(--bg-hover);
@@ -352,6 +359,7 @@ button:disabled {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .popover-projects {
@@ -408,6 +416,8 @@ button:disabled {
   border-radius: 4px;
   font-size: 11px;
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.12s, color 0.12s;
 }
 .seg-btn:hover {
@@ -424,6 +434,8 @@ button:disabled {
   border-radius: 5px;
   font-size: 11px;
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.12s, color 0.12s;
 }
 .toggle-chip:hover {
@@ -449,6 +461,8 @@ button:disabled {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .mcp-dot {
   width: 6px;
@@ -456,6 +470,15 @@ button:disabled {
   border-radius: 50%;
   background: var(--green);
   box-shadow: 0 0 8px rgba(56, 201, 128, 0.7);
+}
+.mcp-pill.offline {
+  border-color: rgba(229, 83, 83, 0.55);
+  color: #ff9c9c;
+  background: rgba(229, 83, 83, 0.12);
+}
+.mcp-pill.offline .mcp-dot {
+  background: var(--danger);
+  box-shadow: 0 0 8px rgba(229, 83, 83, 0.7);
 }
 
 .score-chip {
@@ -1054,8 +1077,9 @@ button:disabled {
 
 #navigator-canvas {
   image-rendering: pixelated;
-  max-width: 96px;
-  max-height: 96px;
+  max-width: calc(100% - 12px);
+  max-height: calc(100% - 12px);
+  object-fit: contain;
 }
 
 .layers-section {
@@ -1435,7 +1459,7 @@ button:disabled {
   max-width: 92vw;
 }
 .modal-sm { width: 420px; }
-.modal-md { width: 560px; }
+.modal-md { width: 584px; }
 
 .modal-header {
   display: flex;
@@ -1455,6 +1479,7 @@ button:disabled {
 .modal-footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .spacer {
