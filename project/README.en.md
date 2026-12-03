@@ -81,8 +81,6 @@ Maximums: 512×512 canvas, 64 layers, 256 frames, 8M total cel pixels, 40 undo s
 
 ```sh
 python -m unittest discover -s tests -v
-python -m tests.mcp_public_smoke
-python -m tests.gui_smoke  # requires Tk/display
 python tools/build_release.py --check
 ```
 

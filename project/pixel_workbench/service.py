@@ -19,8 +19,7 @@ from .operations import full_schema, guide
 from .paths import RUNTIME, WORKSPACE
 from .pixel_art import audit_pixel_art, hue_shift_ramp, list_palettes, render_comparison
 from .projects import ProjectLibrary, frame_at, path_key
-from .reference import ReferenceWorkspace, decoded_asset, encode_png, load_asset, make_draft, new_redraw_document, validate_context
-from .reference_ui_images import checker
+from .reference import ReferenceWorkspace, checker, decoded_asset, encode_png, load_asset, make_draft, new_redraw_document, validate_context
 from .sheet_export import check_sidecars, export_paths
 
 JSON_TYPE = "application/json; charset=utf-8"

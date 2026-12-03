@@ -19,7 +19,6 @@ python -m venv .venv
 - **中性炭灰 Studio 界面**：基于本地 `web_studio.py` + `studio_ui/` 零外网静态资源构建，优先以 Edge / Chrome 无地址栏独立应用窗口启动，无色偏干扰调色。
 - **面板自由拖拽与布局记忆**：左侧常驻调色板与 5 阶色阶生成、右侧实时预览/图层/快捷动效工坊、底部 Aseprite 式图层×帧矩阵（可切换缩略图条）；支持手柄拖出毛玻璃浮窗、边缘高亮吸附停靠、分割线调宽与 `localStorage` 持久化。
 - **实时联动与像素级检查**：内置 `3×3` 无缝平铺预览、画布底色切换（棋盘/深暗/浅灰）、FX 层豁免版 `Pixel Audit` 质量体检，并自动通过本地 `Bridge` 与外部 MCP 实时同步。
-- **保留经典桌面端**：传入 `--classic`（`python -m pixel_workbench --classic`）仍可启动传统 Tkinter 界面。
 
 ### 2. 无头优先 MCP（9 个精简核心工具，开箱直出）
 

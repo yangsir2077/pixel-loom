@@ -5,11 +5,11 @@
 Pixel Loom 是一套开箱即用的本地像素画创作引擎，包含三套共享同一核心模型的入口：
 - **独立 CLI (`pixel-loom-cli`)**：无需后台窗口，直接对图片和 `.pixloom` 工程执行像素化、渲染、绘图、预览与导出。
 - **无头优先 MCP (`pixel-loom-mcp`)**：仅 9 个核心工具，默认零弹窗直接运行；如果桌面编辑器正在运行，自动联动实时画布。
-- **Tkinter 桌面编辑器 (`pixel-loom`)**：保留直观的多图层画布、时间轴动画、取色板、图片像素化与本地抠图预览。
+- **Pixel Loom Studio 现代桌面工作台 (`pixel-loom`)**：零外网依赖中性炭灰 Studio，包含多图层画布、时间轴动画、取色板、分栏图片像素化与本地目录/导出工作流。
 
 ## 安装与运行
 
-需要 **Python 3.11+**（桌面模式需 Tk）。在 `project/` 目录执行：
+需要 **Python 3.11+**。在 `project/` 目录执行：
 
 ```powershell
 python -m venv .venv
@@ -62,7 +62,5 @@ python -m venv .venv
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m tests.gui_smoke
-.\.venv\Scripts\python.exe -m tests.gui_editing_smoke
 .\.venv\Scripts\python.exe tools/build_release.py --check
 ```

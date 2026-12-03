@@ -15,7 +15,7 @@
 
 - **Headless-first MCP (`mcp_server.py`)**: Exposes 9 focused tools over stdio (`mcp` SDK). Checks for a running desktop editor session via `live_client()`; if none is running (or `PIXEL_LOOM_HEADLESS=1`), executes directly against an in-process headless `DocumentService` without spawning subprocesses or COM objects.
 - **Standalone CLI (`cli.py`)**: Operates directly on local images and `.pixloom` files (`pixelize`, `render`, `draw`, `new`, `preview`, `inspect`, `export`, `info`, `palettes`), with `--live` available to target a running desktop editor.
-- **Desktop GUI (`app.py`, `ui.py`, `project_ui.py`, `reference_ui.py`, `cutout_ui.py`)**: Tkinter visual workbench sharing the same `DocumentService` and loopback `Bridge` (`bridge.py`).
+- **Pixel Loom Studio (`web_studio.py`, `studio_ui/`)**: Modern zero-external-dependency HTML5/CSS/JS desktop workbench sharing the same `DocumentService` and loopback `Bridge` (`bridge.py`).
 
 ## Limits
 

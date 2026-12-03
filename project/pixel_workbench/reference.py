@@ -14,7 +14,7 @@ import math
 from pathlib import Path
 from typing import Literal
 
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 from typing_extensions import TypedDict
 
 from .model import Document, PixelError, atomic_json, hexcolor, integer, pixels
@@ -219,6 +219,16 @@ def fit_image(image, size, mode="contain", resample=Image.Resampling.LANCZOS):
     result = Image.new("RGBA", size)
     result.paste(resized, ((size[0]-resized.width)//2, (size[1]-resized.height)//2))
     return result
+
+
+def checker(image):
+    background = Image.new("RGBA", image.size, "#252d3b")
+    draw = ImageDraw.Draw(background)
+    for y in range(0, image.height, 8):
+        for x in range(0, image.width, 8):
+            if (x // 8 + y // 8) % 2:
+                draw.rectangle((x, y, x + 7, y + 7), fill="#30394b")
+    return Image.alpha_composite(background, image.convert("RGBA"))
 
 
 def make_draft(context):

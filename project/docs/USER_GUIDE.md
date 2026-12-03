@@ -268,8 +268,6 @@ AI 与手动画共用同一份文档和历史。一个作品修改批次是一�
 
 ```powershell
 python -m unittest discover -s tests -v
-python -m tests.mcp_public_smoke
-python -m tests.gui_smoke
 python tools/build_release.py --check
 ```
 

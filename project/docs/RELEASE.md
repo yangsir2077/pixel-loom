@@ -5,14 +5,6 @@ The repository can be prepared locally without publishing a repository, uploadin
 ```powershell
 python -m pip install -e ".[dev]"
 python -m unittest discover -s tests -v
-python -m tests.gui_smoke
-python -m tests.gui_export_formats_smoke
-python -m tests.gui_editing_smoke
-python -m tests.gui_overflow_smoke
-python -m tests.gui_layout_smoke
-python -m tests.gui_cutout_smoke
-python -m tests.gui_projects_smoke
-python -m tests.gui_project_navigation_smoke
 python tools/build_release.py --check
 python tools/build_release.py
 python -m build
