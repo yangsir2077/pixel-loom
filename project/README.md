@@ -1,4 +1,4 @@
-# Pixel Loom · 像素织机 (0.8.0)
+# Pixel Loom · 像素织机 (0.8.1)
 
 [English](README.en.md) · [更新记录](CHANGELOG.md) · [架构说明](docs/ARCHITECTURE.md) · [贡献者](CONTRIBUTORS.md)
 

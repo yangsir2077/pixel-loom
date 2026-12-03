@@ -3,7 +3,7 @@ name: pixel-loom
 description: Draw, pixelize, edit and export layered pixel art and frame animations through Pixel Loom MCP or CLI. Use when creating sprites, pixelizing images, editing layers/frames, or exporting PNG/GIF/spritesheets.
 ---
 
-# Pixel Loom (0.8.0)
+# Pixel Loom (0.8.1)
 
 Pixel Loom runs headless out of the box and auto-syncs with the desktop editor when open.
 Strict palette lock is OFF by default: pass any `#RRGGBB` / `#RRGGBBAA` color or load a curated palette preset.

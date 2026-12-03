@@ -36,6 +36,8 @@
       playing: false,
       playFrame: 0,
       playSpeed: 1,
+      playDir: 1,
+      activeTag: null,
       zoom: 9,
       panX: 0,
       panY: 0,
@@ -44,19 +46,29 @@
       spaceDown: false,
     },
     gesture: null,
+    clipboard: null,
+    replaceSrc: null,
     frameImages: new Map(), // frameIdx -> HTMLImageElement
     imageRevisionKey: "",
     samplingCanvas: document.createElement("canvas"),
     samplingCtx: null,
     samplingKey: "",
+    onionTintCanvas: document.createElement("canvas"),
+    onionTintCtx: null,
     playTimer: null,
     pollTimer: null,
     cmdIndex: 0,
     cmdFiltered: [],
     pixelizeDataUrl: null,
     pixelizeFilename: "",
+    pixelizeImg: null,
+    pixelizeCrop: null,
+    pixelizePreviewSeq: 0,
+    pixelizePreviewTimer: null,
+    refOverlay: { img: null, visible: false, opacity: 0.35, name: "" },
   };
   state.samplingCtx = state.samplingCanvas.getContext("2d", { willReadFrequently: true });
+  state.onionTintCtx = state.onionTintCanvas.getContext("2d");
 
   // ---------- HTTP Client ----------
   async function api(method, path, body = null) {
@@ -98,7 +110,7 @@
     el.className = `toast${isError ? " error" : ""}`;
     el.textContent = msg;
     stack.appendChild(el);
-    setTimeout(() => el.remove(), 2600);
+    setTimeout(() => el.remove(), isError ? 4200 : 2600);
   }
 
   // ---------- Command Execution ----------
@@ -140,6 +152,13 @@
     const newKey = `${data.document_id}:${data.revision}`;
     const newSize = `${data.width}x${data.height}`;
 
+    if (prevDocId && prevDocId !== data.document_id) {
+      state.clipboard = null;
+      state.replaceSrc = null;
+      state.view.activeTag = null;
+      $("replace-color-bar")?.classList.add("hidden");
+    }
+
     if (prevKey && prevKey !== newKey && !fromSelf) {
       showToast(`AI / 外部已同步更新 · r${data.revision}`);
     }
@@ -154,12 +173,22 @@
       state.view.fittedOnce = true;
     }
 
-    // Keep active color valid if palette changed
+    // Keep active color & index synchronized with the current document's palette
     const pal = data.palette || [];
-    if (pal.length && (state.view.activeColorIdx === null || state.view.activeColorIdx >= pal.length)) {
-      const firstOpaque = pal.findIndex((c) => !c.endsWith("00"));
-      state.view.activeColorIdx = firstOpaque >= 0 ? firstOpaque : 0;
-      state.view.activeColor = normalizeHex(pal[state.view.activeColorIdx] || "#ffffffff");
+    if (pal.length) {
+      const curNorm = normalizeHex(state.view.activeColor);
+      const matchedIdx = pal.findIndex((c) => normalizeHex(c) === curNorm);
+      if (matchedIdx >= 0) {
+        state.view.activeColorIdx = matchedIdx;
+        state.view.activeColor = normalizeHex(pal[matchedIdx]);
+      } else if (prevDocId !== data.document_id || data.strict_palette) {
+        const firstOpaque = pal.findIndex((c) => !normalizeHex(c).endsWith("00"));
+        const nextIdx = firstOpaque >= 0 ? firstOpaque : 0;
+        state.view.activeColorIdx = nextIdx;
+        state.view.activeColor = normalizeHex(pal[nextIdx] || "#ffffffff");
+      } else {
+        state.view.activeColorIdx = null;
+      }
     }
 
     renderAll();
@@ -172,7 +201,8 @@
       img.onload = () => {
         if (state.imageRevisionKey !== revKey) return;
         state.frameImages.set(i, img);
-        if (i === currentDisplayFrame() || i === (currentDisplayFrame() - 1 + count) % count) {
+        const cur = currentDisplayFrame();
+        if (i === cur || i === (cur - 1 + count) % count || i === (cur + 1) % count) {
           renderStage();
           renderNavigator();
         }
@@ -334,19 +364,36 @@
       stageCtx.fillRect(ox, oy, w, h);
     }
 
+    // Non-destructive Reference Overlay (behind pixels, excluded from saves/exports)
+    if (state.refOverlay.visible && state.refOverlay.img) {
+      const rimg = state.refOverlay.img;
+      const rw = rimg.naturalWidth || rimg.width;
+      const rh = rimg.naturalHeight || rimg.height;
+      if (rw > 0 && rh > 0) {
+        const fit = Math.min(w / rw, h / rh);
+        const dw = rw * fit;
+        const dh = rh * fit;
+        const dx = ox + (w - dw) / 2;
+        const dy = oy + (h - dh) / 2;
+        stageCtx.save();
+        stageCtx.globalAlpha = state.refOverlay.opacity;
+        stageCtx.imageSmoothingEnabled = true;
+        stageCtx.drawImage(rimg, dx, dy, dw, dh);
+        stageCtx.restore();
+      }
+    }
+
     stageCtx.imageSmoothingEnabled = false;
 
-    // Onion skin
+    // Dual-color Onion Skin (Prev frame in cyan, Next frame in magenta)
     const framesCount = (state.doc.frames || []).length;
     if (state.view.onion && framesCount > 1 && !state.view.playing) {
       const prevIdx = (frameIdx - 1 + framesCount) % framesCount;
+      const nextIdx = (frameIdx + 1) % framesCount;
       const prevImg = state.frameImages.get(prevIdx);
-      if (prevImg) {
-        stageCtx.save();
-        stageCtx.globalAlpha = 0.24;
-        stageCtx.drawImage(prevImg, ox, oy, w, h);
-        stageCtx.restore();
-      }
+      const nextImg = framesCount > 2 ? state.frameImages.get(nextIdx) : null;
+      if (prevImg) drawTintedOnion(stageCtx, prevImg, "#38bdf8", 0.30, ox, oy, w, h);
+      if (nextImg) drawTintedOnion(stageCtx, nextImg, "#f472b6", 0.22, ox, oy, w, h);
     }
 
     // Active frame pixels
@@ -413,13 +460,22 @@
       stageCtx.restore();
     }
 
-    // Hover brush reticle
+    // Hover brush reticle (shows true brush pixel footprint for pen/eraser)
     if (state.view.hover && state.view.hover.inside && !state.view.playing) {
-      const hx = ox + state.view.hover.x * z;
-      const hy = oy + state.view.hover.y * z;
-      stageCtx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+      const tool = state.view.tool;
+      const bs = (tool === "pen" || tool === "eraser") ? Math.max(1, state.view.brushSize || 1) : 1;
+      const half = Math.floor(bs / 2);
+      const hx = ox + (state.view.hover.x - half) * z;
+      const hy = oy + (state.view.hover.y - half) * z;
+      const bw = Math.max(2, bs * z);
+      stageCtx.save();
+      stageCtx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+      stageCtx.lineWidth = 2;
+      stageCtx.strokeRect(hx + 0.5, hy + 0.5, bw - 1, bw - 1);
+      stageCtx.strokeStyle = tool === "eraser" ? "rgba(248, 113, 113, 0.9)" : "rgba(255, 255, 255, 0.85)";
       stageCtx.lineWidth = 1;
-      stageCtx.strokeRect(hx + 0.5, hy + 0.5, z - 1, z - 1);
+      stageCtx.strokeRect(hx + 0.5, hy + 0.5, bw - 1, bw - 1);
+      stageCtx.restore();
     }
 
     // HUD zoom readout
@@ -554,6 +610,28 @@
     return hex;
   }
 
+  function drawTintedOnion(ctx, img, tintColor, alpha, ox, oy, w, h) {
+    const tc = state.onionTintCanvas;
+    const tctx = state.onionTintCtx;
+    if (!tc || !tctx) return;
+    if (tc.width !== img.width || tc.height !== img.height) {
+      tc.width = img.width;
+      tc.height = img.height;
+    }
+    tctx.globalCompositeOperation = "source-over";
+    tctx.clearRect(0, 0, tc.width, tc.height);
+    tctx.drawImage(img, 0, 0);
+    tctx.globalCompositeOperation = "source-in";
+    tctx.fillStyle = tintColor;
+    tctx.fillRect(0, 0, tc.width, tc.height);
+    tctx.globalCompositeOperation = "source-over";
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tc, ox, oy, w, h);
+    ctx.restore();
+  }
+
   // ---------- UI Renderers ----------
   function renderAll() {
     if (!state.doc) return;
@@ -562,8 +640,22 @@
     renderPalette();
     renderLayers();
     renderTimeline();
+    renderSelectionBar();
     renderNavigator();
     renderStage();
+  }
+
+  function renderSelectionBar() {
+    const bar = $("selection-bar");
+    if (!bar) return;
+    const sel = state.doc?.selection;
+    if (!sel) {
+      bar.classList.add("hidden");
+      return;
+    }
+    bar.classList.remove("hidden");
+    const lbl = $("selection-dims-label");
+    if (lbl) lbl.textContent = `选区 ${sel[2]}×${sel[3]}`;
   }
 
   function renderHeader() {
@@ -641,10 +733,23 @@
     if (!isTransparent) {
       $("native-color-picker").value = shortHex(col).slice(0, 7);
     }
+    const dstChip = $("replace-dst-chip");
+    if (dstChip) {
+      dstChip.style.background = isTransparent ? "#1c1c21" : shortHex(col);
+    }
   }
 
   function renderPalette() {
     const pal = state.doc?.palette || [];
+    const strict = Boolean(state.doc?.strict_palette);
+    const lockBtn = $("btn-palette-lock");
+    if (lockBtn) {
+      lockBtn.textContent = strict ? "严控" : "自由";
+      lockBtn.classList.toggle("accent-tint", strict);
+      lockBtn.title = strict
+        ? "当前为严格色板（仅可使用色板内颜色），点击切换为自由选色"
+        : "当前为自由选色（可使用任意颜色），点击锁定严格色板";
+    }
     $("palette-count").textContent = `${pal.length} 色`;
     const grid = $("swatch-grid");
     grid.innerHTML = "";
@@ -730,9 +835,83 @@
     $("btn-layer-del").disabled = layers.length <= 1;
     $("btn-layer-up").disabled = activeIdx < 0 || activeIdx >= layers.length - 1;
     $("btn-layer-down").disabled = activeIdx <= 0;
+    if ($("btn-layer-merge")) $("btn-layer-merge").disabled = activeIdx <= 0;
+  }
+
+  function renderTimelineTags() {
+    const bar = $("timeline-tags-bar");
+    if (!bar || !state.doc) return;
+    const tags = Array.isArray(state.doc.tags) ? state.doc.tags : [];
+    if (state.view.activeTag && !tags.some((t) => t.name === state.view.activeTag)) {
+      state.view.activeTag = null;
+    }
+    bar.innerHTML = "";
+
+    const allChip = document.createElement("button");
+    allChip.className = `tag-chip${state.view.activeTag === null ? " active" : ""}`;
+    allChip.textContent = "全部帧";
+    allChip.title = "预览全部帧循环";
+    allChip.onclick = () => {
+      state.view.activeTag = null;
+      state.view.playDir = 1;
+      renderTimelineTags();
+    };
+    bar.appendChild(allChip);
+
+    tags.forEach((tag) => {
+      const chip = document.createElement("div");
+      chip.className = `tag-chip${state.view.activeTag === tag.name ? " active" : ""}`;
+      chip.title = `${tag.name}：第 ${tag.start + 1}–${tag.end + 1} 帧 (${tag.direction || "forward"}) · 点击切换按此标签循环播放`;
+      const txt = document.createElement("span");
+      txt.textContent = `${tag.name} ${tag.start + 1}-${tag.end + 1}`;
+      txt.onclick = () => {
+        if (state.view.activeTag === tag.name) {
+          state.view.activeTag = null;
+        } else {
+          state.view.activeTag = tag.name;
+          state.view.playDir = tag.direction === "reverse" ? -1 : 1;
+          selectFrame(tag.start);
+        }
+        renderTimelineTags();
+      };
+      const del = document.createElement("button");
+      del.className = "tag-chip-del";
+      del.textContent = "×";
+      del.title = `删除标签 ${tag.name}`;
+      del.onclick = (e) => {
+        e.stopPropagation();
+        if (state.view.activeTag === tag.name) state.view.activeTag = null;
+        runOps([{ op: "tag_delete", name: tag.name }], `删除标签 · ${tag.name}`);
+      };
+      chip.append(txt, del);
+      bar.appendChild(chip);
+    });
+
+    const addBtn = document.createElement("button");
+    addBtn.id = "btn-tag-add";
+    addBtn.className = "mini-btn xs";
+    addBtn.textContent = "+ 标签";
+    addBtn.title = "新建或更新动画动作标签";
+    addBtn.onclick = () => openTagModal();
+    bar.appendChild(addBtn);
+  }
+
+  function openTagModal(prefillTag = null) {
+    const framesCount = Math.max(1, (state.doc?.frames || []).length);
+    const cur = (state.doc?.active_frame ?? 0) + 1;
+    $("tag-name-input").value = prefillTag ? prefillTag.name : `动作_${((state.doc?.tags || []).length + 1)}`;
+    $("tag-start-input").value = prefillTag ? (prefillTag.start + 1) : cur;
+    $("tag-end-input").value = prefillTag ? (prefillTag.end + 1) : framesCount;
+    $("tag-start-input").max = framesCount;
+    $("tag-end-input").max = framesCount;
+    $("tag-dir-select").value = prefillTag ? (prefillTag.direction || "forward") : "forward";
+    openModal("modal-tag");
+    $("tag-name-input").focus();
+    $("tag-name-input").select();
   }
 
   function renderTimeline() {
+    renderTimelineTags();
     const frames = state.doc?.frames || [];
     $("btn-frame-del").disabled = frames.length <= 1;
     const activeFrame = state.doc?.active_frame ?? 0;
@@ -838,6 +1017,20 @@
   }
 
   // ---------- Playback ----------
+  function currentPlaybackSpan() {
+    const frames = state.doc?.frames || [];
+    const total = frames.length;
+    if (!total) return { start: 0, end: 0, direction: "forward" };
+    const tags = Array.isArray(state.doc?.tags) ? state.doc.tags : [];
+    const t = state.view.activeTag ? tags.find((x) => x.name === state.view.activeTag) : null;
+    if (t) {
+      const start = Math.max(0, Math.min(total - 1, t.start));
+      const end = Math.max(start, Math.min(total - 1, t.end));
+      return { start, end, direction: t.direction || "forward" };
+    }
+    return { start: 0, end: total - 1, direction: "forward" };
+  }
+
   function togglePlay() {
     if (!state.doc || (state.doc.frames || []).length < 2) {
       showToast("当前至少需要 2 帧才能播放动画");
@@ -846,8 +1039,15 @@
     if (state.view.playing) {
       stopPlay(false);
     } else {
+      const span = currentPlaybackSpan();
+      if (span.end <= span.start) {
+        showToast("当前标签仅有 1 帧，无法循环播放");
+        return;
+      }
       state.view.playing = true;
-      state.view.playFrame = state.doc.active_frame;
+      state.view.playDir = span.direction === "reverse" ? -1 : 1;
+      const cur = state.doc.active_frame;
+      state.view.playFrame = (cur >= span.start && cur <= span.end) ? cur : (span.direction === "reverse" ? span.end : span.start);
       schedulePlayTick();
       renderTimeline();
     }
@@ -872,10 +1072,25 @@
   function schedulePlayTick() {
     if (!state.view.playing || !state.doc) return;
     const frames = state.doc.frames || [];
+    const span = currentPlaybackSpan();
     const ms = Math.max(16, Math.round((frames[state.view.playFrame]?.duration_ms || 100) / state.view.playSpeed));
     state.playTimer = setTimeout(() => {
       if (!state.view.playing || !state.doc) return;
-      state.view.playFrame = (state.view.playFrame + 1) % frames.length;
+      if (span.direction === "reverse") {
+        state.view.playFrame = state.view.playFrame <= span.start ? span.end : state.view.playFrame - 1;
+      } else if (span.direction === "pingpong") {
+        let next = state.view.playFrame + state.view.playDir;
+        if (next > span.end) {
+          state.view.playDir = -1;
+          next = Math.max(span.start, span.end - 1);
+        } else if (next < span.start) {
+          state.view.playDir = 1;
+          next = Math.min(span.end, span.start + 1);
+        }
+        state.view.playFrame = next;
+      } else {
+        state.view.playFrame = state.view.playFrame >= span.end ? span.start : state.view.playFrame + 1;
+      }
       renderStage();
       renderNavigator();
       renderTimeline();
@@ -1146,6 +1361,69 @@
     const ext = { png: ".png", sheet: "-sheet.png", gif: ".gif", webp: ".webp", apng: ".png" }[exportKind] || ".png";
     $("export-filename").value = `${stem}${ext}`;
     $("export-sheet-row").classList.toggle("hidden", exportKind !== "sheet");
+    $("export-merge-row")?.classList.toggle("hidden", exportKind !== "sheet");
+  }
+  function populateExportOptions() {
+    const tagSel = $("export-tag-select");
+    if (tagSel) {
+      tagSel.innerHTML = '<option value="">全部帧</option>';
+      (state.doc?.tags || []).forEach((t) => {
+        const opt = document.createElement("option");
+        opt.value = t.name;
+        opt.textContent = `${t.name} (第 ${t.start + 1}–${t.end + 1} 帧)`;
+        tagSel.appendChild(opt);
+      });
+      if (state.view.activeTag) tagSel.value = state.view.activeTag;
+    }
+    const exList = $("export-exclude-list");
+    if (exList) {
+      exList.innerHTML = "";
+      (state.doc?.layers || []).forEach((l) => {
+        const lbl = document.createElement("label");
+        lbl.className = "export-chip-opt";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = l.id;
+        const sp = document.createElement("span");
+        sp.textContent = l.name;
+        lbl.append(cb, sp);
+        exList.appendChild(lbl);
+      });
+    }
+    const mergeList = $("export-merge-list");
+    if (mergeList) {
+      const renderMergePeers = (peers) => {
+        mergeList.innerHTML = "";
+        if (!peers.length) {
+          mergeList.innerHTML = '<span class="muted-count">暂无其他同尺寸工程可合并</span>';
+          return;
+        }
+        peers.slice(0, 12).forEach((p) => {
+          const lbl = document.createElement("label");
+          lbl.className = "export-chip-opt";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.value = p.path;
+          const sp = document.createElement("span");
+          sp.textContent = `${p.name} (${p.frames || 1}f)`;
+          lbl.append(cb, sp);
+          mergeList.appendChild(lbl);
+        });
+      };
+
+      const curPath = (state.doc?.project_path || "").toLowerCase();
+      const rawList = Array.isArray(state.doc?.projects) ? state.doc.projects : (state.doc?.projects?.items || []);
+      const curW = state.doc?.width;
+      const curH = state.doc?.height;
+      const fallbackPeers = rawList.filter((p) => p && p.available !== false && p.path && p.path.toLowerCase() !== curPath && p.width === curW && p.height === curH);
+      renderMergePeers(fallbackPeers);
+
+      api("GET", "/api/merge-candidates")
+        .then((res) => {
+          if (Array.isArray(res?.candidates)) renderMergePeers(res.candidates);
+        })
+        .catch(() => {});
+    }
   }
   document.querySelectorAll("#export-kind-group .format-pill").forEach((pill) => {
     pill.onclick = () => {
@@ -1162,6 +1440,7 @@
       p.classList.toggle("active", p.dataset.kind === exportKind);
     });
     updateExportFilename();
+    populateExportOptions();
     openModal("modal-export");
     try {
       const ws = await api("GET", "/api/workspace");
@@ -1191,19 +1470,28 @@
     btn.disabled = true;
     btn.textContent = "导出中…";
     try {
+      const excludeLayers = Array.from(document.querySelectorAll("#export-exclude-list input:checked")).map((c) => c.value);
+      const mergeProjects = exportKind === "sheet"
+        ? Array.from(document.querySelectorAll("#export-merge-list input:checked")).map((c) => c.value)
+        : [];
+      const tag = $("export-tag-select")?.value || "";
       const payload = {
         kind: exportKind,
         scale: parseInt($("export-scale").value, 10) || 4,
         path: $("export-filename").value.trim(),
         overwrite: true,
       };
+      if (tag) payload.tag = tag;
+      if (excludeLayers.length) payload.exclude_layers = excludeLayers;
+      if (mergeProjects.length) payload.merge_projects = mergeProjects;
       if (exportKind === "sheet") {
         payload.sheet_format = $("export-sheet-format").value;
       }
       const res = await api("POST", "/api/export", payload);
       const banner = $("export-result-banner");
-      banner.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">已导出：${escapeHtml(res.path)}</span>` +
-        `<div class="banner-actions"><button id="btn-banner-reveal" class="inline-link-btn" type="button">打开所在文件夹</button>` +
+      banner.innerHTML = `<div class="export-banner-info"><div class="export-banner-path" title="${escapeHtml(res.path)}">已导出：${escapeHtml(res.path)}</div>` +
+        (res.godot_hint ? `<div class="export-godot-hint">${escapeHtml(res.godot_hint)}</div>` : "") +
+        `</div><div class="banner-actions"><button id="btn-banner-reveal" class="inline-link-btn" type="button">打开所在文件夹</button>` +
         (res.download_url ? `<a href="${res.download_url}" download>下载副本</a>` : "") + `</div>`;
       $("btn-banner-reveal").onclick = () => revealTarget("last_export");
       banner.classList.remove("hidden");
@@ -1331,11 +1619,129 @@
   $("pixelize-file").onclick = (e) => {
     e.target.value = "";
   };
+  function renderPixelizeSourceCanvas(dragRect = null) {
+    const cv = $("pix-src-canvas");
+    if (!cv) return;
+    const ctx = cv.getContext("2d");
+    const img = state.pixelizeImg;
+    if (!img) {
+      cv.width = 280;
+      cv.height = 180;
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      return;
+    }
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    const maxW = 360;
+    const maxH = 212;
+    const sc = Math.min(maxW / iw, maxH / ih);
+    cv.width = Math.max(1, Math.round(iw * sc));
+    cv.height = Math.max(1, Math.round(ih * sc));
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(img, 0, 0, cv.width, cv.height);
+
+    const active = dragRect || state.pixelizeCrop;
+    if (active) {
+      const [rx, ry, rw, rh] = active;
+      ctx.save();
+      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.fillRect(0, 0, cv.width, Math.round(ry * sc));
+      ctx.fillRect(0, Math.round((ry + rh) * sc), cv.width, cv.height);
+      ctx.fillRect(0, Math.round(ry * sc), Math.round(rx * sc), Math.round(rh * sc));
+      ctx.fillRect(Math.round((rx + rw) * sc), Math.round(ry * sc), cv.width, Math.round(rh * sc));
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(rx * sc + 0.5, ry * sc + 0.5, Math.max(1, rw * sc), Math.max(1, rh * sc));
+      ctx.restore();
+    }
+    if (state.pixelizeCrop) {
+      $("pix-crop-meta").textContent = `选区 ${state.pixelizeCrop[2]}×${state.pixelizeCrop[3]}`;
+      $("btn-pix-reset-crop")?.classList.remove("hidden");
+    } else {
+      $("pix-crop-meta").textContent = `整图 ${iw}×${ih}`;
+      $("btn-pix-reset-crop")?.classList.add("hidden");
+    }
+  }
+
+  function schedulePixelizePreview() {
+    if (state.pixelizePreviewTimer) clearTimeout(state.pixelizePreviewTimer);
+    state.pixelizePreviewTimer = setTimeout(requestPixelizePreview, 260);
+  }
+
+  async function requestPixelizePreview() {
+    if (!state.pixelizeDataUrl) return;
+    const seq = ++state.pixelizePreviewSeq;
+    const meta = $("pix-preview-meta");
+    if (meta) meta.textContent = "预览计算中…";
+    try {
+      const res = await api("POST", "/api/pixelize-upload", {
+        filename: state.pixelizeFilename,
+        data_url: state.pixelizeDataUrl,
+        crop_rect: state.pixelizeCrop,
+        width: parseInt($("pix-width").value, 10) || 48,
+        height: parseInt($("pix-height").value, 10) || 48,
+        colors: parseInt($("pix-colors").value, 10) || 24,
+        method: $("pix-method")?.value || "area",
+        cleanup: Boolean($("pix-cleanup")?.checked),
+        auto_cutout: $("pix-cutout").checked,
+        cutout_tolerance: parseInt($("pix-cutout-tol")?.value, 10) || 24,
+        apply: false,
+      });
+      if (seq !== state.pixelizePreviewSeq) return;
+      const outImg = $("pix-out-img");
+      if (outImg && res.images_png?.[1]) {
+        outImg.src = `data:image/png;base64,${res.images_png[1]}`;
+        outImg.style.display = "block";
+      }
+      if (meta) meta.textContent = `${res.width}×${res.height} · ${res.palette_size} 色`;
+      const strip = $("pix-palette-strip");
+      if (strip) {
+        strip.innerHTML = "";
+        (res.palette || []).filter((h) => !normalizeHex(h).endsWith("00")).slice(0, 28).forEach((hex) => {
+          const d = document.createElement("span");
+          d.className = "pix-sw";
+          d.style.background = hex.slice(0, 7);
+          d.title = hex.slice(0, 7).toUpperCase();
+          strip.appendChild(d);
+        });
+      }
+    } catch (err) {
+      if (seq !== state.pixelizePreviewSeq) return;
+      if (meta) meta.textContent = `预览失败：${err.message}`;
+    }
+  }
+
+  function loadRefOverlayFromImage(img, name, cropRect = null) {
+    const applyImg = (finalImg) => {
+      state.refOverlay.img = finalImg;
+      state.refOverlay.visible = true;
+      state.refOverlay.name = name || "参考图";
+      $("btn-ref-overlay")?.classList.add("active");
+      $("ref-overlay-bar")?.classList.remove("hidden");
+      renderStage();
+    };
+    if (!cropRect) {
+      applyImg(img);
+      return;
+    }
+    const cv = document.createElement("canvas");
+    cv.width = cropRect[2];
+    cv.height = cropRect[3];
+    cv.getContext("2d").drawImage(img, cropRect[0], cropRect[1], cropRect[2], cropRect[3], 0, 0, cropRect[2], cropRect[3]);
+    const cropped = new Image();
+    cropped.onload = () => applyImg(cropped);
+    cropped.src = cv.toDataURL("image/png");
+  }
+
   $("pixelize-file").onchange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     state.pixelizeDataUrl = null;
+    state.pixelizeImg = null;
+    state.pixelizeCrop = null;
     $("btn-pix-apply").disabled = true;
+    if ($("btn-pix-preview")) $("btn-pix-preview").disabled = true;
     $("pixelize-file-label").textContent = `正在准备图片：${file.name}…`;
 
     try {
@@ -1346,7 +1752,7 @@
         reader.readAsDataURL(file);
       });
 
-      const prepared = await new Promise((resolve) => {
+      const prepared = await new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => {
           const w = img.naturalWidth || img.width;
@@ -1358,28 +1764,116 @@
             const cv = document.createElement("canvas");
             cv.width = tw;
             cv.height = th;
-            const ctx = cv.getContext("2d");
-            ctx.drawImage(img, 0, 0, tw, th);
-            resolve({ dataUrl: cv.toDataURL("image/png"), info: `${w}×${h}` });
+            cv.getContext("2d").drawImage(img, 0, 0, tw, th);
+            const scaledUrl = cv.toDataURL("image/png");
+            const simg = new Image();
+            simg.onload = () => resolve({ dataUrl: scaledUrl, img: simg, info: `${w}×${h}` });
+            simg.src = scaledUrl;
           } else {
-            resolve({ dataUrl, info: `${w}×${h}` });
+            resolve({ dataUrl, img, info: `${w}×${h}` });
           }
         };
-        img.onerror = () => resolve({ dataUrl, info: "" });
+        img.onerror = () => reject(new Error("无法解析该图片格式"));
         img.src = dataUrl;
       });
 
       state.pixelizeDataUrl = prepared.dataUrl;
+      state.pixelizeImg = prepared.img;
       state.pixelizeFilename = file.name;
+
+      // Auto-suggest crisp proportional pixel target size (bounded <= 80 by default)
+      const sw = prepared.img.naturalWidth || prepared.img.width;
+      const sh = prepared.img.naturalHeight || prepared.img.height;
+      const fit = Math.min(80 / sw, 80 / sh);
+      $("pix-width").value = Math.max(16, Math.min(128, Math.round(sw * fit)));
+      $("pix-height").value = Math.max(16, Math.min(128, Math.round(sh * fit)));
+
       $("pixelize-file-label").textContent = prepared.info
         ? `已载入：${file.name} (${prepared.info})`
         : `已载入：${file.name}`;
       $("btn-pix-apply").disabled = false;
+      if ($("btn-pix-preview")) $("btn-pix-preview").disabled = false;
+      renderPixelizeSourceCanvas();
+      requestPixelizePreview();
     } catch (err) {
       $("pixelize-file-label").textContent = `载入失败：${err.message}`;
       showToast(err.message, true);
     }
   };
+
+  // Interactive crop box drag on source canvas inside Pixelize Workbench
+  (() => {
+    const cv = $("pix-src-canvas");
+    if (!cv) return;
+    let drag = null;
+    const toSrc = (clientX, clientY) => {
+      const img = state.pixelizeImg;
+      if (!img) return null;
+      const rect = cv.getBoundingClientRect();
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      return [
+        Math.max(0, Math.min(iw - 1, Math.round(((clientX - rect.left) / rect.width) * iw))),
+        Math.max(0, Math.min(ih - 1, Math.round(((clientY - rect.top) / rect.height) * ih))),
+      ];
+    };
+    cv.addEventListener("pointerdown", (e) => {
+      if (!state.pixelizeImg || e.button !== 0) return;
+      cv.setPointerCapture(e.pointerId);
+      const pt = toSrc(e.clientX, e.clientY);
+      if (pt) drag = { x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] };
+    });
+    cv.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const pt = toSrc(e.clientX, e.clientY);
+      if (!pt) return;
+      drag.x1 = pt[0];
+      drag.y1 = pt[1];
+      const rx = Math.min(drag.x0, drag.x1);
+      const ry = Math.min(drag.y0, drag.y1);
+      const rw = Math.max(1, Math.abs(drag.x1 - drag.x0) + 1);
+      const rh = Math.max(1, Math.abs(drag.y1 - drag.y0) + 1);
+      renderPixelizeSourceCanvas([rx, ry, rw, rh]);
+    });
+    cv.addEventListener("pointerup", () => {
+      if (!drag) return;
+      const rx = Math.min(drag.x0, drag.x1);
+      const ry = Math.min(drag.y0, drag.y1);
+      const rw = Math.abs(drag.x1 - drag.x0) + 1;
+      const rh = Math.abs(drag.y1 - drag.y0) + 1;
+      drag = null;
+      if (rw >= 12 && rh >= 12) {
+        state.pixelizeCrop = [rx, ry, rw, rh];
+        const fit = Math.min(72 / rw, 72 / rh);
+        $("pix-width").value = Math.max(12, Math.min(128, Math.round(rw * fit)));
+        $("pix-height").value = Math.max(12, Math.min(128, Math.round(rh * fit)));
+        renderPixelizeSourceCanvas();
+        requestPixelizePreview();
+      } else {
+        renderPixelizeSourceCanvas();
+      }
+    });
+  })();
+
+  if ($("btn-pix-reset-crop")) {
+    $("btn-pix-reset-crop").onclick = () => {
+      state.pixelizeCrop = null;
+      renderPixelizeSourceCanvas();
+      requestPixelizePreview();
+    };
+  }
+  ["pix-width", "pix-height", "pix-colors", "pix-method", "pix-cutout", "pix-cleanup"].forEach((id) => {
+    const el = $(id);
+    if (el) el.onchange = schedulePixelizePreview;
+  });
+  if ($("pix-cutout-tol")) {
+    $("pix-cutout-tol").oninput = (e) => {
+      if ($("pix-cutout-tol-val")) $("pix-cutout-tol-val").textContent = e.target.value;
+    };
+    $("pix-cutout-tol").onchange = schedulePixelizePreview;
+  }
+  if ($("btn-pix-preview")) $("btn-pix-preview").onclick = requestPixelizePreview;
+
   $("btn-pix-apply").onclick = async () => {
     if (!state.pixelizeDataUrl) return;
     if (!confirmDiscardUnsaved("导入像素化新画布")) return;
@@ -1387,18 +1881,27 @@
     btn.disabled = true;
     btn.textContent = "转换中…";
     try {
+      const keepRef = Boolean($("pix-keep-ref")?.checked);
+      const srcImg = state.pixelizeImg;
+      const srcCrop = state.pixelizeCrop ? [...state.pixelizeCrop] : null;
+      const srcName = state.pixelizeFilename;
       const res = await postAction("/api/pixelize-upload", {
         filename: state.pixelizeFilename,
         data_url: state.pixelizeDataUrl,
+        crop_rect: state.pixelizeCrop,
         width: parseInt($("pix-width").value, 10) || 48,
         height: parseInt($("pix-height").value, 10) || 48,
-        colors: parseInt($("pix-colors").value, 10) || 20,
+        colors: parseInt($("pix-colors").value, 10) || 24,
+        method: $("pix-method")?.value || "area",
+        cleanup: Boolean($("pix-cleanup")?.checked),
         auto_cutout: $("pix-cutout").checked,
+        cutout_tolerance: parseInt($("pix-cutout-tol")?.value, 10) || 24,
         apply: true,
       }, "图片已像素化并打开");
       if (res) {
         state.view.fittedOnce = false;
         fitCanvas();
+        if (keepRef && srcImg) loadRefOverlayFromImage(srcImg, srcName, srcCrop);
         closeModal("modal-pixelize");
       }
     } finally {
@@ -1422,7 +1925,14 @@
     { name: "视图 · 重置工作区面板布局", key: "", run: () => resetLayout() },
     { name: "视图 · 切换 3×3 无缝平铺预览", key: "", run: () => $("btn-tile3x3").click() },
     { name: "视图 · 切换洋葱皮", key: "", run: () => $("btn-onion").click() },
+    { name: "视图 · 载入或切换参考底图", key: "", run: () => $("btn-ref-overlay")?.click() },
     { name: "图层 · 自动按明度拆层 (split_layers)", key: "", run: () => $("btn-layer-split").click() },
+    { name: "图层 · 复制当前图层", key: "", run: () => $("btn-layer-dup")?.click() },
+    { name: "图层 · 向下合并图层", key: "", run: () => $("btn-layer-merge")?.click() },
+    { name: "图层 · 水平翻转当前层", key: "", run: () => runOps([{ op: "flip", axis: "horizontal" }], "水平翻转") },
+    { name: "图层 · 垂直翻转当前层", key: "", run: () => runOps([{ op: "flip", axis: "vertical" }], "垂直翻转") },
+    { name: "调色板 · 单色批量替换", key: "", run: () => $("btn-replace-color")?.click() },
+    { name: "时间轴 · 新建动作标签", key: "", run: () => openTagModal() },
     { name: "检查 · 像素质量体检 (Pixel Audit)", key: "", run: () => openAuditModal(false) },
     { name: "文件 · 新建画布", key: "Ctrl+N", run: () => openModal("modal-new") },
     { name: "文件 · 打开本地工程…", key: "Ctrl+O", run: openLocalProject },
@@ -1586,6 +2096,54 @@
   };
   if (state.view.tile3x3) $("btn-tile3x3").classList.add("active");
 
+  // Canvas Reference Overlay Controls
+  if ($("btn-ref-overlay")) {
+    $("btn-ref-overlay").onclick = () => {
+      if (!state.refOverlay.img) {
+        $("ref-overlay-file")?.click();
+        return;
+      }
+      state.refOverlay.visible = !state.refOverlay.visible;
+      $("btn-ref-overlay").classList.toggle("active", state.refOverlay.visible);
+      $("ref-overlay-bar")?.classList.toggle("hidden", !state.refOverlay.visible);
+      renderStage();
+    };
+  }
+  if ($("btn-ref-change")) {
+    $("btn-ref-change").onclick = () => $("ref-overlay-file")?.click();
+  }
+  if ($("btn-ref-clear")) {
+    $("btn-ref-clear").onclick = () => {
+      state.refOverlay.img = null;
+      state.refOverlay.visible = false;
+      $("btn-ref-overlay")?.classList.remove("active");
+      $("ref-overlay-bar")?.classList.add("hidden");
+      renderStage();
+    };
+  }
+  if ($("ref-opacity-slider")) {
+    $("ref-opacity-slider").oninput = (e) => {
+      const pct = Math.max(10, Math.min(85, parseInt(e.target.value, 10) || 35));
+      state.refOverlay.opacity = pct / 100;
+      if ($("ref-opacity-val")) $("ref-opacity-val").textContent = `${pct}%`;
+      renderStage();
+    };
+  }
+  if ($("ref-overlay-file")) {
+    $("ref-overlay-file").onchange = (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => loadRefOverlayFromImage(img, file.name);
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+      e.target.value = "";
+    };
+  }
+
   document.querySelectorAll("#backdrop-group .seg-btn").forEach((b) => {
     b.onclick = () => {
       document.querySelectorAll("#backdrop-group .seg-btn").forEach((x) => x.classList.remove("active"));
@@ -1607,6 +2165,12 @@
       runOps([{ op: "palette_add", colors: [state.view.activeColor] }], "加入色板");
     }
   };
+  if ($("btn-palette-lock")) {
+    $("btn-palette-lock").onclick = () => {
+      const next = !Boolean(state.doc?.strict_palette);
+      runOps([{ op: "palette_lock", enabled: next }], next ? "开启严格色板" : "切换自由选色");
+    };
+  }
   $("btn-make-ramp").onclick = () => {
     const col = state.view.activeColor.endsWith("00") ? "#38bdf8ff" : state.view.activeColor;
     runOps([{ op: "palette_ramp", color: col, steps: 5 }], "生成 5 阶像素色阶");
@@ -1615,6 +2179,99 @@
     const name = $("preset-select").value;
     if (name) runOps([{ op: "palette_preset", name, remap: false }], `加载色板 · ${name}`);
   };
+  if ($("btn-replace-color")) {
+    $("btn-replace-color").onclick = () => {
+      const bar = $("replace-color-bar");
+      if (!bar) return;
+      if (!bar.classList.contains("hidden")) {
+        bar.classList.add("hidden");
+        return;
+      }
+      state.replaceSrc = state.view.activeColor;
+      $("replace-src-chip").style.background = state.replaceSrc.endsWith("00") ? "#1c1c21" : shortHex(state.replaceSrc);
+      $("replace-dst-chip").style.background = state.view.activeColor.endsWith("00") ? "#1c1c21" : shortHex(state.view.activeColor);
+      bar.classList.remove("hidden");
+      showToast("已锁定源颜色；请点击目标新颜色后再点「替换」");
+    };
+  }
+  if ($("btn-replace-cancel")) {
+    $("btn-replace-cancel").onclick = () => $("replace-color-bar")?.classList.add("hidden");
+  }
+  if ($("btn-replace-run")) {
+    $("btn-replace-run").onclick = async () => {
+      if (!state.doc || !state.replaceSrc) return;
+      const dst = activePaintColor();
+      const dstHex = normalizeHex(dst === 0 ? "#00000000" : dst);
+      if (dstHex === normalizeHex(state.replaceSrc)) {
+        showToast("源颜色与目标颜色相同，请先在色板选择新的目标颜色", true);
+        return;
+      }
+      const allFrames = Boolean($("replace-all-frames")?.checked);
+      const count = (state.doc.frames || []).length;
+      const frameList = allFrames ? Array.from({ length: count }, (_, i) => i) : [state.doc.active_frame];
+      const ops = frameList.map((f) => ({ op: "replace", frame: f, old_color: state.replaceSrc, color: dst }));
+      const res = await runOps(ops, allFrames ? "全部帧换色" : "当前帧换色");
+      if (res) {
+        $("replace-color-bar")?.classList.add("hidden");
+        const ch = res.last_change?.visible_pixels_changed ?? 0;
+        showToast(ch > 0 ? `换色完成（改动 ${ch} 像素）` : "当前图层未找到该源颜色像素");
+      }
+    };
+  }
+
+  // Selection Floating Bar Controls
+  if ($("btn-sel-flip-h")) {
+    $("btn-sel-flip-h").onclick = () => state.doc?.selection && runOps([{ op: "region_transform", rect: state.doc.selection, kind: "flip_horizontal" }], "选区水平翻转");
+  }
+  if ($("btn-sel-flip-v")) {
+    $("btn-sel-flip-v").onclick = () => state.doc?.selection && runOps([{ op: "region_transform", rect: state.doc.selection, kind: "flip_vertical" }], "选区垂直翻转");
+  }
+  if ($("btn-sel-rot-cw")) {
+    $("btn-sel-rot-cw").onclick = () => state.doc?.selection && runOps([{ op: "region_transform", rect: state.doc.selection, kind: "rotate_cw" }], "选区顺时针旋转");
+  }
+  if ($("btn-sel-extract")) {
+    $("btn-sel-extract").onclick = () => {
+      const sel = state.doc?.selection;
+      if (!sel) return;
+      const suffix = Date.now().toString(36).slice(-4);
+      const newId = `sel_${suffix}`;
+      const newName = `选区层_${suffix}`;
+      const curLayer = state.doc.active_layer;
+      const curFrame = state.doc.active_frame;
+      runOps([
+        { op: "layer_add", id: newId, name: newName },
+        { op: "region_copy", source_layer: curLayer, source_frame: curFrame, layer: newId, frame: curFrame, rect: sel, x: sel[0], y: sel[1] },
+        { op: "clear", layer: curLayer, frame: curFrame, clip: sel },
+        { op: "select", layer: newId },
+        { op: "selection_set" },
+      ], "选区拆分为新图层");
+    };
+  }
+  if ($("btn-sel-clear")) {
+    $("btn-sel-clear").onclick = () => state.doc?.selection && runOps([{ op: "clear", clip: state.doc.selection }], "清除选区像素");
+  }
+  if ($("btn-sel-deselect")) {
+    $("btn-sel-deselect").onclick = () => runOps([{ op: "selection_set" }], "取消选区");
+  }
+
+  // Tag Modal Save
+  if ($("btn-tag-save")) {
+    $("btn-tag-save").onclick = async () => {
+      if (!state.doc) return;
+      const total = Math.max(1, (state.doc.frames || []).length);
+      const name = $("tag-name-input").value.trim();
+      if (!name) { showToast("请输入标签名称", true); return; }
+      const s = Math.max(1, Math.min(total, parseInt($("tag-start-input").value, 10) || 1)) - 1;
+      const e = Math.max(s + 1, Math.min(total, parseInt($("tag-end-input").value, 10) || total)) - 1;
+      const dir = $("tag-dir-select").value || "forward";
+      const res = await runOps([{ op: "tag_set", name, start: s, end: e, direction: dir }], `保存标签 · ${name}`);
+      if (res) {
+        state.view.activeTag = name;
+        closeModal("modal-tag");
+        renderTimelineTags();
+      }
+    };
+  }
 
   // Zoom HUD
   $("btn-zoom-out").onclick = () => { state.view.zoom = Math.max(1, state.view.zoom - 1); renderStage(); };
@@ -1623,6 +2280,12 @@
 
   // Layer Controls
   $("btn-layer-add").onclick = () => runOps([{ op: "layer_add", name: `图层 ${(state.doc?.layers?.length || 0) + 1}` }], "新建图层");
+  if ($("btn-layer-dup")) {
+    $("btn-layer-dup").onclick = () => runOps([{ op: "layer_duplicate", layer: state.doc?.active_layer }], "复制图层");
+  }
+  if ($("btn-layer-merge")) {
+    $("btn-layer-merge").onclick = () => runOps([{ op: "layer_merge_down", layer: state.doc?.active_layer }], "向下合并图层");
+  }
   $("btn-layer-split").onclick = () => runOps([{ op: "split_layers", mode: "by_luminance", max_layers: 4, keep_source: false }], "按明度拆层");
   $("btn-layer-up").onclick = () => {
     const layers = state.doc?.layers || [];
@@ -1746,10 +2409,44 @@
       postAction("/api/redo");
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !typing && state.doc?.selection) {
+      e.preventDefault();
+      state.clipboard = {
+        docId: state.doc.document_id,
+        layer: state.doc.active_layer,
+        frame: state.doc.active_frame,
+        rect: [...state.doc.selection],
+      };
+      showToast(`已复制选区 (${state.clipboard.rect[2]}×${state.clipboard.rect[3]})`);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && !typing && state.clipboard && state.doc) {
+      e.preventDefault();
+      const cb = state.clipboard;
+      const validLayer = (state.doc.layers || []).some((l) => l.id === cb.layer);
+      const validFrame = cb.frame >= 0 && cb.frame < (state.doc.frames?.length || 0);
+      if (cb.docId !== state.doc.document_id || !validLayer || !validFrame) {
+        state.clipboard = null;
+        showToast("剪贴板来源图层或帧已失效，请重新复制选区", true);
+        return;
+      }
+      const sameTarget = cb.layer === state.doc.active_layer && cb.frame === state.doc.active_frame;
+      const tx = sameTarget ? Math.min(Math.max(0, state.doc.width - cb.rect[2]), cb.rect[0] + 2) : cb.rect[0];
+      const ty = sameTarget ? Math.min(Math.max(0, state.doc.height - cb.rect[3]), cb.rect[1] + 2) : cb.rect[1];
+      runOps([
+        { op: "region_copy", source_layer: cb.layer, source_frame: cb.frame, layer: state.doc.active_layer, frame: state.doc.active_frame, rect: cb.rect, x: tx, y: ty, blend: "over" },
+        { op: "selection_set", rect: [tx, ty, cb.rect[2], cb.rect[3]] },
+      ], "粘贴选区");
+      return;
+    }
 
     if (e.key === "Escape") {
-      ["modal-audit", "modal-export", "modal-new", "modal-pixelize", "modal-workspace", "modal-updates", "modal-cmd"].forEach(closeModal);
+      const openModals = ["modal-audit", "modal-export", "modal-new", "modal-pixelize", "modal-workspace", "modal-updates", "modal-cmd", "modal-tag"].filter((id) => !$(id)?.classList.contains("hidden"));
+      openModals.forEach(closeModal);
       $("project-popover").classList.add("hidden");
+      if (!openModals.length && state.doc?.selection) {
+        runOps([{ op: "selection_set" }], "取消选区");
+      }
       return;
     }
     if (typing) return;

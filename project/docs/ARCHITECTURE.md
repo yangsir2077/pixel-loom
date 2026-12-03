@@ -1,4 +1,4 @@
-# Architecture (0.8.0)
+# Architecture (0.8.1)
 
 `Document` (`model.py`) stores full-canvas RGBA cels per layer and frame. Edits clone validated state, execute an atomic batch, and commit a single undo step. Strict palette locking is disabled by default (`strict_palette = False`) so arbitrary `#RRGGBB` / `#RRGGBBAA` colors work immediately while syncing the project palette; strict mode remains opt-in via `palette_lock`.
 

@@ -25,10 +25,12 @@ from PIL import Image
 
 from . import __version__
 from .bridge import Bridge
-from .model import Document, PixelError, atomic_json, integer
+from .messages import user_error
+from .model import Document, Layer, MAX_PROJECT_BYTES, PixelError, atomic_json, integer
 from .paths import RUNTIME, WORKSPACE, load_workspace_override, prepare, save_workspace_override
 from .pixel_art import audit_pixel_art, list_palettes
 from .service import DocumentService, JSON_TYPE, png_bytes
+from .sheet_export import check_sidecars, export_paths
 from .updates import check_update_status, load_update_prefs, save_update_prefs
 from .workflows import symmetric_ops
 
@@ -500,6 +502,72 @@ class StudioServer:
                         self._send(200, data)
                         return
 
+                    if path == "/api/merge-candidates":
+                        doc = owner.service.doc
+                        cur_norm = os.path.normcase(str(Path(owner.service.path).resolve())) if owner.service.path else None
+                        seen = set()
+                        candidates = []
+
+                        def _add_candidate(raw_path, meta=None):
+                            try:
+                                resolved = Path(raw_path).resolve()
+                            except OSError:
+                                return
+                            norm = os.path.normcase(str(resolved))
+                            if cur_norm and norm == cur_norm:
+                                return
+                            if norm in seen or not resolved.is_file():
+                                return
+                            seen.add(norm)
+                            if meta and meta.get("width") is not None and meta.get("height") is not None:
+                                w, h = int(meta["width"]), int(meta["height"])
+                                name = meta.get("name") or resolved.stem
+                                frames = int(meta.get("frames") or 1)
+                            else:
+                                try:
+                                    if resolved.stat().st_size > MAX_PROJECT_BYTES:
+                                        return
+                                    raw_obj = json.loads(resolved.read_text(encoding="utf-8-sig"))
+                                    w = int(raw_obj["width"])
+                                    h = int(raw_obj["height"])
+                                    name = str(raw_obj.get("name") or resolved.stem)
+                                    durs = raw_obj.get("durations") or [100]
+                                    frames = max(1, len(durs))
+                                except (OSError, ValueError, KeyError, TypeError):
+                                    return
+                            if w == doc.width and h == doc.height:
+                                candidates.append({
+                                    "path": str(resolved),
+                                    "name": name,
+                                    "width": w,
+                                    "height": h,
+                                    "frames": frames,
+                                })
+
+                        for item in owner.service.projects.listing(owner.service.path, page=0, limit=100):
+                            if item.get("available") and item.get("path"):
+                                _add_candidate(item["path"], item)
+
+                        scan_dirs = [owner.workspace / "projects"]
+                        if owner.service.path and owner.service.path.parent != (owner.workspace / "projects"):
+                            scan_dirs.append(owner.service.path.parent)
+                        for sdir in scan_dirs:
+                            if not sdir.is_dir():
+                                continue
+                            try:
+                                disk_files = sorted(
+                                    (fp for fp in sdir.glob("*.pixloom") if fp.is_file()),
+                                    key=lambda fp: fp.stat().st_mtime,
+                                    reverse=True,
+                                )[:50]
+                            except OSError:
+                                disk_files = []
+                            for fp in disk_files:
+                                _add_candidate(fp)
+
+                        self._send(200, {"ok": True, "candidates": candidates[:40]})
+                        return
+
                     if path == "/api/workspace":
                         data, _ = owner.service.dispatch("GET", "/workspace", query=query)
                         data["default_workspace"] = str(owner.default_workspace)
@@ -643,7 +711,11 @@ class StudioServer:
                         return
 
                     if path == "/api/export":
+                        import uuid as _uuid
                         exp_payload = dict(payload)
+                        exclude_raw = exp_payload.pop("exclude_layers", None) or []
+                        exclude_set = {str(x) for x in exclude_raw}
+                        merge_raw = exp_payload.pop("merge_projects", None) or []
                         raw_path = str(exp_payload.get("path") or "").strip()
                         if not raw_path:
                             kind = exp_payload.get("kind", "png")
@@ -654,7 +726,93 @@ class StudioServer:
                         if not p.is_absolute() and "/" not in raw_path and "\\" not in raw_path:
                             exp_payload["path"] = str(Path("exports") / p)
                         exp_payload.setdefault("overwrite", True)
-                        result, _ = owner.service.dispatch("POST", "/export", payload=exp_payload)
+
+                        if merge_raw:
+                            if exp_payload.get("kind", "png") != "sheet":
+                                raise PixelError("合并多动作工程导出仅支持「精灵表 + JSON / Godot」格式")
+                            base_doc = Document.from_dict(owner.service.doc.to_dict())
+                            exclude_names = {
+                                lyr.name for lyr in base_doc.layers
+                                if lyr.id in exclude_set or lyr.name in exclude_set
+                            }
+                            docs_to_merge = [(base_doc, base_doc.name)]
+                            for mp in merge_raw:
+                                mpath = owner.service.resolve(str(mp))
+                                sub_doc = Document.open(mpath)
+                                if (sub_doc.width, sub_doc.height) != (base_doc.width, base_doc.height):
+                                    raise PixelError(f"工程尺寸不一致：{sub_doc.name} 为 {sub_doc.width}×{sub_doc.height}，无法与 {base_doc.width}×{base_doc.height} 合并")
+                                docs_to_merge.append((sub_doc, sub_doc.name or mpath.stem))
+
+                            all_cels = []
+                            all_durations = []
+                            merged_tags = {}
+                            offset = 0
+                            for idx_doc, (d_item, d_label) in enumerate(docs_to_merge):
+                                if exclude_set:
+                                    vis_count = 0
+                                    for lyr in d_item.layers:
+                                        matched = (
+                                            lyr.id in exclude_set
+                                            or lyr.name in exclude_set
+                                            or (idx_doc > 0 and lyr.name in exclude_names)
+                                        )
+                                        if matched:
+                                            lyr.visible = False
+                                        elif lyr.visible:
+                                            vis_count += 1
+                                    if vis_count == 0:
+                                        raise PixelError("导出至少需要保留一个可见图层")
+                                n_frames = len(d_item.durations)
+                                if offset + n_frames > 256:
+                                    raise PixelError("合并后总帧数超过 256 帧上限")
+                                for f_idx in range(n_frames):
+                                    all_cels.append(d_item.composite(f_idx))
+                                    all_durations.append(d_item.durations[f_idx])
+                                if d_item.tags:
+                                    for tname, tinfo in d_item.tags.items():
+                                        out_name = tname
+                                        while out_name in merged_tags:
+                                            out_name = f"{out_name}_{d_label}"
+                                        merged_tags[out_name] = {
+                                            "start": offset + int(tinfo["start"]),
+                                            "end": offset + int(tinfo["end"]),
+                                            "direction": tinfo.get("direction", "forward"),
+                                        }
+                                else:
+                                    tname = d_label
+                                    while tname in merged_tags:
+                                        tname = f"{tname}_clip"
+                                    merged_tags[tname] = {"start": offset, "end": offset + n_frames - 1, "direction": "forward"}
+                                offset += n_frames
+
+                            combined = Document(base_doc.width, base_doc.height, base_doc.name)
+                            combined.frame_ids = [_uuid.uuid4().hex for _ in range(offset)]
+                            combined.durations = all_durations
+                            combined.layers = [Layer(_uuid.uuid4().hex[:12], "merged", all_cels)]
+                            combined.active_layer = combined.layers[0].id
+                            combined.tags = merged_tags
+                            target = owner.service.resolve(exp_payload["path"])
+                            sheet_format = exp_payload.get("sheet_format", "native")
+                            outputs = export_paths(target, "sheet", sheet_format)
+                            check_sidecars(target, "sheet", sheet_format)
+                            if any(o.exists() for o in outputs) and not exp_payload.get("overwrite", True):
+                                raise PixelError("Export already exists.", code="FILE_EXISTS")
+                            res_exp = combined.export(
+                                target, "sheet", int(exp_payload.get("scale", 1)),
+                                exp_payload.get("columns"), exp_payload.get("tag"),
+                                loop=True, sheet_format=sheet_format, matte=exp_payload.get("matte"),
+                            )
+                            result = {"ok": True, **res_exp, "revision": owner.service.doc.revision, "merged_frames": offset, "tags": list(merged_tags.keys())}
+                        else:
+                            if exclude_set:
+                                kept = [lyr.id for lyr in owner.service.doc.layers if lyr.id not in exclude_set and lyr.name not in exclude_set]
+                                if not kept:
+                                    raise PixelError("导出至少需要保留一个可见图层")
+                                exp_payload["layers"] = kept
+                            result, _ = owner.service.dispatch("POST", "/export", payload=exp_payload)
+
+                        if exp_payload.get("kind") == "sheet" and exp_payload.get("sheet_format") == "godot":
+                            result["godot_hint"] = "提示：导入 Godot 4 时建议启用 Nearest 过滤、整数缩放，并关闭该贴图导入设置中的 fix_alpha_border 以保持像素锐利。"
                         exported_file = Path(result.get("path", exp_payload["path"])).resolve()
                         owner._last_export_path = exported_file
                         exports_root = (owner.workspace / "exports").resolve()
@@ -681,10 +839,21 @@ class StudioServer:
                             raise PixelError("Uploaded image is empty or exceeds 40MB")
                         with Image.open(io.BytesIO(raw_bytes)) as img:
                             rgba_img = img.convert("RGBA")
+                        crop_rect = payload.get("crop_rect")
+                        if crop_rect is not None:
+                            if not isinstance(crop_rect, (list, tuple)) or len(crop_rect) != 4:
+                                raise PixelError("crop_rect must be [x, y, width, height]")
+                            cx, cy, cw, ch = (int(v) for v in crop_rect)
+                            cx = max(0, min(rgba_img.width - 1, cx))
+                            cy = max(0, min(rgba_img.height - 1, cy))
+                            cw = max(1, min(rgba_img.width - cx, cw))
+                            ch = max(1, min(rgba_img.height - cy, ch))
+                            if (cx, cy, cw, ch) != (0, 0, rgba_img.width, rgba_img.height):
+                                rgba_img = rgba_img.crop((cx, cy, cx + cw, cy + ch))
                         with tempfile.TemporaryDirectory(prefix="pixloom-upload-") as tmpdir:
                             src_path = Path(tmpdir) / "source.png"
                             rgba_img.save(src_path, format="PNG")
-                            pix_payload = {k: v for k, v in payload.items() if k not in ("data_url", "filename")}
+                            pix_payload = {k: v for k, v in payload.items() if k not in ("data_url", "filename", "crop_rect")}
                             pix_payload["path"] = str(src_path)
                             pix_payload.setdefault("discard_changes", True)
                             if not pix_payload.get("name") and payload.get("filename"):
@@ -761,7 +930,8 @@ class StudioServer:
                 status = 409 if code in ("REVISION_CONFLICT", "DOCUMENT_CONFLICT", "UNSAVED_CHANGES", "FILE_EXISTS", "REQUEST_ID_REUSED") else 404 if code == "NOT_FOUND" else 400
                 self._send(status, {
                     "ok": False,
-                    "error": str(exc),
+                    "error": user_error(exc),
+                    "detail": str(exc),
                     "code": code,
                     "recovery": getattr(exc, "recovery", None),
                 })

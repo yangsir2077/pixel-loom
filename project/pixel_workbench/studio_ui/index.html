@@ -93,6 +93,8 @@
           <button id="btn-grid" class="toggle-chip" title="像素网格线">网格</button>
           <button id="btn-onion" class="toggle-chip" title="洋葱皮参考 (前后帧)">洋葱皮</button>
           <button id="btn-tile3x3" class="toggle-chip" title="3×3 无缝贴图平铺预览">3×3平铺</button>
+          <button id="btn-ref-overlay" class="toggle-chip" title="载入或切换参考底图（仅作画布半透明叠底，不污染像素）">参考底图</button>
+          <input id="ref-overlay-file" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
 
           <div class="divider-v sm"></div>
 
@@ -186,6 +188,7 @@
               <span class="panel-title">调色板</span>
             </div>
             <div class="header-actions">
+              <button id="btn-palette-lock" class="mini-btn xs" title="切换严格色板锁定（开启时仅允许使用色板内颜色）">自由</button>
               <span id="palette-count" class="panel-badge">0 色</span>
               <button class="icon-btn xs panel-float-btn" data-float-panel="palette" title="浮出为独立窗口">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
@@ -203,8 +206,23 @@
               <div class="color-hero-actions">
                 <button id="btn-add-color" class="mini-btn" title="将当前颜色加入色板">+ 加色</button>
                 <button id="btn-make-ramp" class="mini-btn accent-tint" title="基于当前色生成 5 阶色相偏移像素色阶">生成色阶</button>
+                <button id="btn-replace-color" class="mini-btn" title="替换当前图层中的指定颜色">换色</button>
               </div>
             </div>
+          </div>
+
+          <div id="replace-color-bar" class="replace-color-bar hidden">
+            <div class="replace-pair">
+              <span id="replace-src-chip" class="mini-swatch" title="旧颜色"></span>
+              <span class="replace-arrow">→</span>
+              <span id="replace-dst-chip" class="mini-swatch" title="新颜色（点击色板或右键画布切换）"></span>
+            </div>
+            <label class="replace-scope" title="勾选则替换当前图层全部帧，否则仅替换当前帧">
+              <input id="replace-all-frames" type="checkbox" />
+              <span>全部帧</span>
+            </label>
+            <button id="btn-replace-run" class="mini-btn accent-tint">替换</button>
+            <button id="btn-replace-cancel" class="icon-btn xs" title="关闭">✕</button>
           </div>
 
           <div class="preset-row">
@@ -223,6 +241,18 @@
       <main id="canvas-stage" class="canvas-stage">
         <canvas id="stage-canvas"></canvas>
 
+        <!-- Floating Selection Quick Actions -->
+        <div id="selection-bar" class="selection-bar hidden">
+          <span class="selection-label" id="selection-dims-label">选区</span>
+          <span class="hud-sep"></span>
+          <button id="btn-sel-flip-h" class="mini-btn xs" title="选区水平翻转">水平翻转</button>
+          <button id="btn-sel-flip-v" class="mini-btn xs" title="选区垂直翻转">垂直翻转</button>
+          <button id="btn-sel-rot-cw" class="mini-btn xs" title="选区顺时针旋转 90°">顺转90°</button>
+          <button id="btn-sel-extract" class="mini-btn xs accent-tint" title="将选区内容提取为独立新图层">拆为新层</button>
+          <button id="btn-sel-clear" class="mini-btn xs" title="清除选区像素 [Delete]">清除</button>
+          <button id="btn-sel-deselect" class="icon-btn xs" title="取消选区 [Esc]">✕</button>
+        </div>
+
         <!-- Floating Bottom-Left Zoom & Telemetry Pill -->
         <div class="stage-hud-pill">
           <span id="hud-coords" class="hud-coords">X --  Y --</span>
@@ -235,6 +265,15 @@
             <button id="btn-zoom-in" class="hud-btn" title="放大 (+)">+</button>
             <button id="btn-zoom-fit" class="hud-btn hud-fit" title="适应画布 [F]">适应</button>
           </div>
+        </div>
+
+        <!-- Floating Bottom-Right Reference Overlay Bar -->
+        <div id="ref-overlay-bar" class="ref-overlay-bar hidden">
+          <span class="ref-title">参考底图</span>
+          <input id="ref-opacity-slider" class="studio-range sm" type="range" min="10" max="85" value="35" title="参考底图不透明度" />
+          <span id="ref-opacity-val" class="hud-zoom-val">35%</span>
+          <button id="btn-ref-change" class="mini-btn xs">换图</button>
+          <button id="btn-ref-clear" class="icon-btn xs" title="移除参考底图">✕</button>
         </div>
       </main>
 
@@ -270,14 +309,23 @@
               <span class="panel-title">图层 <span id="layers-count" class="muted-count"></span></span>
             </div>
             <div class="header-actions">
-              <button id="btn-layer-add" class="icon-btn xs" title="新建图层">+</button>
-              <button id="btn-layer-split" class="mini-btn xs" title="自动按明度拆层 (暗/中/高光)">拆层</button>
-              <button id="btn-layer-up" class="icon-btn xs" title="上移图层">↑</button>
-              <button id="btn-layer-down" class="icon-btn xs" title="下移图层">↓</button>
-              <button id="btn-layer-del" class="icon-btn xs danger-hover" title="删除当前图层">✕</button>
               <button class="icon-btn xs panel-float-btn" data-float-panel="layers" title="浮出为独立窗口">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
               </button>
+            </div>
+          </div>
+
+          <div class="layer-actions-bar">
+            <div class="layer-actions-group">
+              <button id="btn-layer-add" class="mini-btn xs" title="新建图层">+ 新建</button>
+              <button id="btn-layer-dup" class="mini-btn xs" title="复制当前图层">复制</button>
+              <button id="btn-layer-merge" class="mini-btn xs" title="向下合并当前图层">合并</button>
+              <button id="btn-layer-split" class="mini-btn xs" title="自动按明度拆层 (暗/中/高光)">拆层</button>
+            </div>
+            <div class="layer-actions-group">
+              <button id="btn-layer-up" class="icon-btn xs" title="上移图层">↑</button>
+              <button id="btn-layer-down" class="icon-btn xs" title="下移图层">↓</button>
+              <button id="btn-layer-del" class="icon-btn xs danger-hover" title="删除当前图层">✕</button>
             </div>
           </div>
 
@@ -402,6 +450,7 @@
           </div>
         </div>
 
+        <div id="timeline-tags-bar" class="timeline-tags-bar"></div>
         <div id="timeline-body" class="timeline-body"></div>
         <div class="float-resize-handle" title="拖拽缩放浮动面板"></div>
       </section>
@@ -471,6 +520,20 @@
             <option value="aseprite_array">Aseprite JSON · Array</option>
             <option value="godot">Godot 4 · SpriteFrames (.tres)</option>
           </select>
+        </div>
+        <div class="form-field">
+          <label>导出帧范围（动画标签）</label>
+          <select id="export-tag-select" class="studio-select">
+            <option value="">全部帧</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label>导出时排除图层（如勾选排除脚底阴影，不改动原工程）</label>
+          <div id="export-exclude-list" class="export-chip-list"></div>
+        </div>
+        <div id="export-merge-row" class="form-field hidden">
+          <label>合并工作区同尺寸动作工程（可选，多动作一键打入同一精灵表）</label>
+          <div id="export-merge-list" class="export-chip-list"></div>
         </div>
         <div class="form-row-2">
           <div class="form-field">
@@ -549,22 +612,48 @@
     </div>
   </div>
 
-  <!-- Pixelize Image Upload Modal -->
+  <!-- Pixelize Image Workbench Modal -->
   <div id="modal-pixelize" class="modal-backdrop hidden">
-    <div class="modal-card modal-md">
+    <div class="modal-card modal-lg">
       <div class="modal-header">
         <div class="modal-title-group">
-          <h3>图片转高质感像素画 · Pixelize</h3>
-          <span class="modal-sub">上传 AI 生图或原画，自动去背 + 量化对齐到网格</span>
+          <h3>图片转像素画工作台 · Pixelize</h3>
+          <span class="modal-sub">支持大图框选切块 + 实时原图 / 像素化对比 + 去背与杂点清理</span>
         </div>
         <button class="icon-btn sm" data-close-modal="modal-pixelize">✕</button>
       </div>
       <div class="form-stack">
-        <label class="drop-zone" id="pixelize-drop">
-          <input id="pixelize-file" type="file" accept="image/png,image/jpeg,image/webp" />
-          <span id="pixelize-file-label">点击选择本地图片 (PNG / JPG / WebP)</span>
-        </label>
-        <div class="form-row-3">
+        <div class="pix-top-row">
+          <label class="drop-zone pix-drop-compact" id="pixelize-drop">
+            <input id="pixelize-file" type="file" accept="image/png,image/jpeg,image/webp" />
+            <span id="pixelize-file-label">点击选择本地图片 (PNG / JPG / WebP)</span>
+          </label>
+          <button id="btn-pix-reset-crop" class="mini-btn hidden" title="清除框选区域，恢复整图转换">重置框选</button>
+        </div>
+
+        <div class="pix-preview-grid">
+          <div class="pix-pane">
+            <div class="pix-pane-head">
+              <span>原图（可按住拖拽框选局部道具）</span>
+              <span id="pix-crop-meta" class="muted-count">整图</span>
+            </div>
+            <div class="pix-canvas-box">
+              <canvas id="pix-src-canvas"></canvas>
+            </div>
+          </div>
+          <div class="pix-pane">
+            <div class="pix-pane-head">
+              <span>实时像素化预览</span>
+              <span id="pix-preview-meta" class="muted-count">等待载入图片</span>
+            </div>
+            <div class="pix-canvas-box checker-bg">
+              <img id="pix-out-img" alt="像素化预览" />
+            </div>
+            <div id="pix-palette-strip" class="pix-palette-strip"></div>
+          </div>
+        </div>
+
+        <div class="form-row-4">
           <div class="form-field">
             <label>目标宽</label>
             <input id="pix-width" class="studio-input" type="number" min="8" max="256" value="48" />
@@ -575,17 +664,42 @@
           </div>
           <div class="form-field">
             <label>色数上限</label>
-            <input id="pix-colors" class="studio-input" type="number" min="2" max="64" value="20" />
+            <input id="pix-colors" class="studio-input" type="number" min="2" max="64" value="24" />
+          </div>
+          <div class="form-field">
+            <label>采样方式</label>
+            <select id="pix-method" class="studio-select">
+              <option value="area" selected>面积平均 (area)</option>
+              <option value="auto">智能匹配 (auto)</option>
+              <option value="nearest">邻近采样 (nearest)</option>
+            </select>
           </div>
         </div>
-        <label class="checkbox-row">
-          <input id="pix-cutout" type="checkbox" checked />
-          <span>自动智能去背景（边缘连通抠图）</span>
-        </label>
+
+        <div class="pix-options-row">
+          <label class="checkbox-row compact">
+            <input id="pix-cutout" type="checkbox" checked />
+            <span>智能去背景</span>
+          </label>
+          <label class="pix-tol-wrap" title="去背景颜色容差">
+            <span>容差</span>
+            <input id="pix-cutout-tol" class="studio-range sm" type="range" min="6" max="64" value="24" />
+            <span id="pix-cutout-tol-val" class="prop-val">24</span>
+          </label>
+          <label class="checkbox-row compact">
+            <input id="pix-cleanup" type="checkbox" checked />
+            <span>清理 1px 孤立杂点</span>
+          </label>
+          <label class="checkbox-row compact">
+            <input id="pix-keep-ref" type="checkbox" />
+            <span>导入后设为画布参考底图</span>
+          </label>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="pill-btn" data-close-modal="modal-pixelize">取消</button>
         <div class="spacer"></div>
+        <button id="btn-pix-preview" class="pill-btn" disabled>刷新预览</button>
         <button id="btn-pix-apply" class="primary-btn" disabled>转换并打开为新画布</button>
       </div>
     </div>
@@ -654,6 +768,45 @@
         <div class="spacer"></div>
         <a id="btn-updates-link" class="primary-btn" href="https://github.com/yangsir2077/pixel-loom/releases" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">打开发布页</a>
         <button class="pill-btn" data-close-modal="modal-updates">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tag Editor Modal -->
+  <div id="modal-tag" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3>新建 / 编辑动画标签</h3>
+          <span class="modal-sub">划定动作片段范围，便于按标签单独循环预览或导出</span>
+        </div>
+        <button class="icon-btn sm" data-close-modal="modal-tag">✕</button>
+      </div>
+      <div class="form-grid">
+        <label class="form-field span-2">
+          <span>标签名称</span>
+          <input id="tag-name-input" type="text" placeholder="例如：待机 / 移动 / 跳跃" maxlength="40" />
+        </label>
+        <label class="form-field">
+          <span>起始帧（从 1 开始）</span>
+          <input id="tag-start-input" type="number" min="1" value="1" />
+        </label>
+        <label class="form-field">
+          <span>结束帧（含）</span>
+          <input id="tag-end-input" type="number" min="1" value="1" />
+        </label>
+        <label class="form-field span-2">
+          <span>播放方向</span>
+          <select id="tag-dir-select" class="studio-select">
+            <option value="forward">正向循环 (forward)</option>
+            <option value="reverse">倒放循环 (reverse)</option>
+            <option value="pingpong">往返循环 (pingpong)</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="pill-btn" data-close-modal="modal-tag">取消</button>
+        <button id="btn-tag-save" class="primary-btn">保存标签</button>
       </div>
     </div>
   </div>

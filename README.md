@@ -1,11 +1,11 @@
-# Pixel Loom · 像素织机 (0.8.0)
+# Pixel Loom · 像素织机 (0.8.1)
 
 **开箱即用的本地 AI 像素画引擎、现代 Web Studio 工作台与独立 CLI。**
 支持纯本地高质量图转像素（自动网格检测、无杂边缩放、OKLab 感知量化、Bayer/Floyd 抖动）、像素级 AI 原生绘图（对称、批量像素矩阵、阶梯/抖动渐变、色相偏移色板、`rim_light` 边缘/内腔光、`auto_shade`、选择性描边、去噪/修锯齿、图层混合模式、`split_layers` 按明度拆层、OKLab `ramp_swap` 一键换肤、可组合 `animate_fx` 动效、RotSprite 旋转），以及透明 PNG / 无损 WebP / 无损 APNG / 动画 GIF（可选 `--matte` 去白边）/ 游戏引擎精灵表（原生 / Aseprite / Godot 4）直出。
 
 ## 三种开箱用法
 
-### 1. Pixel Loom Studio 现代桌面工作台（0.8.0 默认界面）
+### 1. Pixel Loom Studio 现代桌面工作台（0.8.1 默认界面）
 
 直接双击根目录的 `打开像素织机.cmd`，或命令行运行：
 

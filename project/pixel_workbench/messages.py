@@ -29,7 +29,7 @@ def user_error(error):
     if "Palette already has 256 colors" in detail:
         return "调色板已满（最多 256 色）。请减少颜色，或关闭颜色约束后粘贴原始像素。"
     if "outside the palette" in detail or "outside the new palette" in detail:
-        return "所选颜色不在调色板内，请先添加颜色，或选择重新映射颜色。"
+        return "所选颜色不在当前调色板内：请先点击「+ 加色」将其加入色板，或切换为「自由选色」后再画。"
     if "16M" in detail:
         return "输出超过 16M 像素，请降低导出倍数，或缩小动作范围。"
     if "capacity exceeded" in detail:

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.1 — Studio authoring workflow polish, split-preview pixelizer & multi-action Godot export
+
+- **Pixel Loom Studio Authoring & Palette UX (`studio_ui/`, `messages.py`, `web_studio.py`)**:
+  - Localized strict-palette error messages via `user_error` (preserving structured `detail` for API callers), added automatic brush color alignment on document open / lock enable, and added a one-click `自由 / 严控` toggle in the Palette header.
+  - Upgraded Onion Skin to dual-color adjacent frames (cyan previous / magenta next) and added true pixel-footprint brush reticle sizing on the canvas stage.
+  - Added floating Selection Quick Actions (`水平翻转`, `垂直翻转`, `顺转90°`, `拆为新层` atomic extraction, `清除`, `取消`) plus `Ctrl+C` / `Ctrl+V` / `Esc` shortcuts, `layer_duplicate` + `layer_merge_down` controls, and one-click `单色批量替换` (`replace` across single or all frames).
+  - Added Timeline Animation Tags bar + Tag Editor modal (`forward` / `reverse` / `pingpong`) with tag-scoped playback looping.
+- **Pixelize Workbench & Canvas Reference Overlay (`web_studio.py`, `studio_ui/`)**:
+  - Upgraded `modal-pixelize` to a side-by-side interactive workbench with source marquee cropping (`crop_rect`), live `apply=false` Pixel Loom preview & extracted swatch bar, sampling method selector, cutout tolerance slider, and single-pixel cleanup toggle.
+  - Added non-destructive Canvas Reference Overlay (`参考底图`) with adjustable opacity for pixel-level detailing without altering project cels or exports.
+- **Enhanced Multi-Action Game Export (`web_studio.py`, `studio_ui/`)**:
+  - Added export-time animation tag filtering, non-destructive `exclude_layers`, and same-size `merge_projects` stitching (combining e.g. Idle + Walk `.pixloom` projects into a unified Godot 4 `SpriteFrames` `.tres` or Aseprite sheet in one click, with Godot lossless Nearest import guidance).
+
 ## 0.8.0 — Pixel Loom Studio workbench, headless MCP, standalone CLI & upgraded pixel engine
 
 - **Modern Pixel Loom Studio Web Workbench (`web_studio.py`, `studio_ui/`)**: Built a zero-external-dependency neutral-charcoal desktop frontend hosted over `DocumentService` and `Bridge` (opened in an Edge/Chrome chromeless `--app` window by default, while retaining `--classic` for the legacy Tkinter UI). Includes 60fps cursor-centered HTML5 Canvas zoom/pan, permanent left palette + 5-step hue-shifted ramp generator, Aseprite-style Layer × Frame cel matrix (with filmstrip toggle), `3×3` seamless tile preview, `localStorage`-persisted draggable/floating/snappable frosted panels and resizable splitters, live MCP auto-sync (`500ms` lightweight revision polling), Quick FX lab (`ramp_swap`, `animate_fx`, `split_layers`), Pixel Audit modal, image-upload pixelization, direct WebP/APNG/GIF/PNG/sheet export downloads, user-selectable persistent save workspace & OS file/folder dialogs (`paths.py`, `web_studio.py`), and cached GitHub release update reminders (`updates.py`).
